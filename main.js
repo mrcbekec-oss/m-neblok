@@ -44,6 +44,7 @@ const ITEMS = {
   30: { name: 'Kapı', color: 0xa07850, block: true, thin: true, h: 2, tool: 'axe' },
   31: { name: 'Kapı', color: 0xa07850, block: true, thin: true, pass: true, h: 2, tool: 'axe', drop: () => 30, hidden: true },
   32: { name: 'Tabela', color: 0xb08a58, block: true, thin: true, pass: true, h: 1, tool: 'axe' },
+  150: { name: 'Golem', color: 0x9a9a8e, golemItem: true },
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
@@ -108,6 +109,7 @@ RECIPES.push(
   { in: { 7: 8 }, out: [29, 1], st: 'table' },
   { in: { 7: 6 }, out: [30, 3], st: 'table' },
   { in: { 7: 6, 100: 1 }, out: [32, 3], st: 'table' },
+  { in: { 4: 3, 3: 5 }, out: [150, 1], st: 'table' },
 );
 ARMOR_TIERS.forEach(([, mat], ti) => ARMOR_PARTS.forEach(([, , n], pi) =>
   RECIPES.push({ in: { [mat]: n }, out: [130 + ti * 4 + pi, 1], st: 'table' })));
@@ -729,6 +731,12 @@ addEventListener('mousedown', e => {
 function useItem() {
   // Önce baktığın bloğa bak: sandıksa aç, kapıysa aç/kapa
   const hit = aim();
+  const gl = golemAt(); if (gl) { editGolem(gl.name); return; }      // golemine sağ tık → dostları düzenle
+  if (held() === 150 && hit) {                       // golemi baktığın bloğun üstüne kur
+    const nx = hit.x + hit.normal[0], ny = hit.y + hit.normal[1], nz = hit.z + hit.normal[2];
+    if (!getBlock(nx, ny, nz) && !getBlock(nx, ny + 1, nz)) { inv[150]--; save(); placeGolem(nx, ny, nz); }
+    return;
+  }
   if (hit && hit.t === 29) { openChest(hit.x, hit.y, hit.z); return; }
   if (hit && hit.t === 32) { askSign(hit.x, hit.y, hit.z); return; }   // tabelaya sağ tık → yazıyı değiştir
   if (hit && (hit.t === 30 || hit.t === 31)) { toggleDoor(hit.x, hit.y, hit.z); handSwing = 0.25; return; }
@@ -969,6 +977,7 @@ function updateAnimals(dt) {
     if (!host) { followMob(a, dt); continue; }        // yönetici değilsek asker+hayvan gelen veriyi izler
     let speed = 1.1;
     if (a.bot) speed = botThink(a, dt);
+    else if (a.golem) speed = golemThink(a, dt);
     else {
       if ((a.timer -= dt) <= 0 && a.flee <= 0) { a.timer = 2 + Math.random() * 4; a.walk = Math.random() < 0.6 ? 1 : 0; a.yaw = Math.random() * Math.PI * 2; }
       if (a.flee > 0) { a.flee -= dt; a.walk = 1; speed = 3.2; }
@@ -1025,6 +1034,10 @@ function tryAttack() {
   stats.food = Math.max(0, stats.food - 0.1);
   handSwing = 0.25;
   wearTool(tool.toolKind === 'sword' ? 1 : 2);
+  if (a.golem) {
+    if (isHost()) hitGolem(a, dmg); else { a.hurt = 0.3; net.hitMob(a.name, dmg, player.yaw); }
+    return true;
+  }
   if (a.bot) {
     a.hurt = 0.3;
     if (isHost()) hitBot(a, dmg, player.yaw, null);
@@ -1164,7 +1177,7 @@ function hostBots(dt) {
   const st = {};
   for (const a of animals) {
     const p = a.g.position;
-    st[a.name] = { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +a.yaw.toFixed(2), hp: Math.max(0, Math.ceil(a.hp)), w: a.walk, s: a.swing > 0 ? 1 : 0, ...(a.bot ? {} : { t: a.type }) };
+    st[a.name] = { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +a.yaw.toFixed(2), hp: Math.max(0, Math.ceil(a.hp)), w: a.walk, s: a.swing > 0 ? 1 : 0, ...(a.type ? { t: a.type } : {}), ...(a.golem ? { g: 1 } : {}) };
   }
   net.sendMobs(st);
 }
@@ -1181,13 +1194,14 @@ function hostBotsOffline() {
 function applyMobs(data) {
   if (isHost()) return;
   data = data || {};
-  for (const a of animals.slice()) if (!data[a.name]) {
+  for (const a of animals.slice()) if (!a.golem && !data[a.name]) {     // golemleri ayarları yönetir
     scene.remove(a.g); animals.splice(animals.indexOf(a), 1);
     if (a.bot) addChat('', `Asker ${a.name} yenildi!`, true);
   }
   for (const name in data) {
     const d = data[name];
     let a = animals.find(b => b.name === name);
+    if (!a && d.g) continue;                          // golem ayarı henüz gelmedi
     if (!a) {
       a = d.t ? (ANIMALS[d.t] ? makeAnimal(d.t, d.x, d.y, d.z, name) : null) : makeBot(name);
       if (!a) continue;
@@ -1212,12 +1226,113 @@ function followMob(a, dt) {
   if (a.arms) a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
   if (a.hurt > 0) { a.hurt -= dt; const c = a.hurt > 0 ? 0x990000 : 0; a.g.traverse(o => o.material?.emissive?.setHex(c)); }
 }
+// ================= Golem =================
+// 3 Odun + 5 Taş ile yapılır. Koyduğun yerin 10 blok çevresini korur:
+// askerlere ve dost listesinde olmayan oyunculara saldırır. Sahibi ve eklediği oyuncular dosttur.
+// Ayarlar (yer, sahip, dostlar) online'da "players/golem_<id>" altında; hareketi yönetici yürütür.
+const GOLEM_HP = ANIMALS.inek.hp * 5, GOLEM_R = 10;
+const golemCfg = {};                                      // id -> { x, y, z, o, f }
+const localGolems = JSON.parse(localStorage.getItem('golems') || '{}');
+const golemFriends = c => [c.o, ...String(c.f || '').split(',')].map(s => s.trim().toLowerCase()).filter(Boolean);
+function makeGolem(id, c) {
+  const H = makeHumanoid(0x9a9a8e, 0x7a7a70);
+  const g = H.g; g.scale.setScalar(1.35);
+  const tag = nameTag('🛡 Golem (' + c.o + ')', '#c8f0ff'); tag.position.y = 2.4; g.add(tag);
+  const bar = makeHpBar(2.15); bar.userData.set(GOLEM_HP, GOLEM_HP); g.add(bar);
+  const a = { golem: true, name: id, cfg: c, g, legs: H.legs, arms: H.arms, bar, maxHp: GOLEM_HP, hp: c.hp ?? GOLEM_HP, yaw: 0, vy: 0,
+              onGround: false, walk: 0, hurt: 0, phase: 0, cool: 0, swing: 0, net: null };
+  bar.userData.set(a.hp, GOLEM_HP);
+  g.position.set(c.x, c.y, c.z);
+  scene.add(g); g.traverse(o => o.userData.animal = a);
+  animals.push(a);
+  return a;
+}
+function setGolemCfg(id, c) {                            // ayar geldi/değişti/silindi
+  const a = animals.find(b => b.golem && b.name === id);
+  if (!c) { delete golemCfg[id]; if (a) { scene.remove(a.g); animals.splice(animals.indexOf(a), 1); } return; }
+  golemCfg[id] = c;
+  if (a) a.cfg = c; else makeGolem(id, c);
+}
+function saveGolem(id, c) {
+  setGolemCfg(id, c);
+  if (net.online) net.setGolem(id, c);
+  else { if (c) localGolems[id] = c; else delete localGolems[id]; localStorage.setItem('golems', JSON.stringify(localGolems)); }
+}
+function placeGolem(x, y, z) {
+  const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  saveGolem(id, { x: x + 0.5, y, z: z + 0.5, o: myName || 'Oyuncu', f: '' });
+  addChat('', '🛡 Golem kuruldu! Sağ tıklayıp koruyacağı oyuncuları ekleyebilirsin.', true);
+  setTimeout(() => editGolem(id), 50);
+}
+function editGolem(id) {
+  const c = golemCfg[id]; if (!c) return;
+  if (c.o.toLowerCase() !== myName.toLowerCase()) { addChat('', `Bu golem ${c.o} oyuncusunun, sadece o değiştirebilir.`, true); return; }
+  mining = false; for (const k in keys) keys[k] = false;
+  const t = prompt('Golem kimleri korusun? Oyuncu adlarını virgülle yaz (sen zaten dostsun):', c.f || '');
+  if (t !== null) saveGolem(id, { ...c, f: t.slice(0, 200) });
+}
+function golemAt() {                                    // nişangahtaki golem (4 blok içinde)
+  const gs = animals.filter(a => a.golem); if (!gs.length) return null;
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 4;
+  const h = ray.intersectObjects(gs.map(a => a.g), true).find(x => !x.object.isSprite);
+  ray.far = 6;
+  if (!h) return null;
+  const bh = aim(); if (bh && bh.distance < h.distance) return null;
+  let o = h.object; while (o && !o.userData.animal) o = o.parent;
+  return o ? o.userData.animal : null;
+}
+function hitGolem(a, dmg) {
+  a.hp -= Math.max(1, Math.min(12, dmg)); a.hurt = 0.3;
+  a.bar.userData.set(a.hp, a.maxHp);
+  if (a.hp <= 0) {
+    const p = a.g.position;
+    for (let i = 0; i < 3; i++) spawnDrop(3, p.x, p.y + 0.5, p.z);
+    addChat('', `🛡 ${a.cfg.o} oyuncusunun golemi yıkıldı!`, true);
+    saveGolem(a.name, null);
+  }
+}
+// Golemin bu kare ne yapacağı (sadece yöneticide), yürüme hızını döner
+function golemThink(a, dt) {
+  const p = a.g.position, home = a.cfg, fr = golemFriends(a.cfg);
+  a.cool -= dt; if (a.swing > 0) a.swing -= dt;
+  if (a.arms) { a.arms[0].rotation.x = a.arms[1].rotation.x = a.swing > 0 ? -1.6 : -Math.sin(a.phase) * 0.4 * a.walk; }
+  // Hedefler: koruma alanındaki askerler ve dost olmayan oyuncular
+  const list = [];
+  for (const b of animals) if (b.bot) list.push({ pos: b.g.position, bot: b });
+  if (started && !dead && !fr.includes(myName.toLowerCase())) list.push({ pos: player.pos, pid: null });
+  for (const pid in others) {
+    const m = others[pid];
+    if ((m.userData.hp ?? 20) > 0 && !fr.includes(String(m.userData.name || '').toLowerCase())) list.push({ pos: m.position, pid });
+  }
+  let tgt = null, best = Infinity;
+  for (const t of list) {
+    if (Math.hypot(t.pos.x - home.x, t.pos.z - home.z) > GOLEM_R) continue;   // alan dışına çıkmaz
+    const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z);
+    if (d < best) { best = d; tgt = t; }
+  }
+  if (tgt) {
+    a.yaw = Math.atan2(tgt.pos.x - p.x, tgt.pos.z - p.z);
+    a.walk = best > 1.6 ? 1 : 0;
+    if (best < 2.4 && a.cool <= 0) {
+      a.cool = 1.2; a.swing = 0.35;
+      if (tgt.bot) { tgt.bot.hp -= 7; tgt.bot.hurt = 0.3; tgt.bot.vy = 6; tgt.bot.bar.userData.set(tgt.bot.hp, tgt.bot.maxHp); if (tgt.bot.hp <= 0) killBot(tgt.bot); }
+      else if (tgt.pid === null) { damage(5, true); player.vel.y = 8; }
+      else net.hitPlayer(tgt.pid, 5, a.yaw + Math.PI, 'Golem');
+    }
+    return 2.6;
+  }
+  const dh = Math.hypot(home.x - p.x, home.z - p.z);       // kimse yoksa yerine dön
+  if (dh > 1.5) { a.yaw = Math.atan2(home.x - p.x, home.z - p.z); a.walk = 1; } else a.walk = 0;
+  return 1.4;
+}
+for (const id in localGolems) setTimeout(() => setGolemCfg(id, localGolems[id]));
 function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }
 // Saldırılabilecek oyuncular: ben + diğerleri (canı olanlar)
 function botTargets() {
   const list = [];
   if (started && !dead) list.push({ pos: player.pos, pid: null });
   for (const pid in others) { const m = others[pid]; if ((m.userData.hp ?? 20) > 0) list.push({ pos: m.position, pid }); }
+  for (const g of animals) if (g.golem) list.push({ pos: g.g.position, golem: g });   // askerler golemlere de saldırır
   return list;
 }
 // Askerin bu kare ne yapacağına karar verir (sadece yöneticide çalışır), yürüme hızını döner
@@ -1237,13 +1352,14 @@ function botThink(a, dt) {
   }
   if (tgt) {
     const tp = tgt.pos, d = Math.hypot(tp.x - p.x, tp.z - p.z);
-    if (tgt.pid === null && !a.chasing) addChat('', `⚔ Asker ${a.name} sana saldırıyor!`, true);
+    if (tgt.pid === null && !tgt.golem && !a.chasing) addChat('', `⚔ Asker ${a.name} sana saldırıyor!`, true);
     a.chasing = true;
     a.yaw = Math.atan2(tp.x - p.x, tp.z - p.z);
     a.walk = d > 1.2 ? 1 : 0;
     if (d < 1.9 && a.cool <= 0) {
       a.cool = 1; a.swing = 0.3;
-      if (tgt.pid === null) {
+      if (tgt.golem) hitGolem(tgt.golem, 2);
+      else if (tgt.pid === null) {
         damage(2, true);
         player.vel.y = 5; player.pos.x += Math.sin(a.yaw) * 0.6; player.pos.z += Math.cos(a.yaw) * 0.6;
         if (collides(player.pos)) { player.pos.x -= Math.sin(a.yaw) * 0.6; player.pos.z -= Math.cos(a.yaw) * 0.6; }
@@ -1395,7 +1511,7 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { setSign() {}, watchChest: () => () => {}, chestTake: async () => 0, chestPut: async () => false, chestClear: async () => ({}), hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
+const net = { setGolem() {}, setSign() {}, watchChest: () => () => {}, chestTake: async () => 0, chestPut: async () => false, chestClear: async () => ({}), hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
@@ -1438,7 +1554,9 @@ async function startNetwork(name) {
     push(ref(db, 'players/hit_' + pid), { from, dmg, yaw: +yaw.toFixed(2) }).catch(() => {});
   // Ortak askerler: yönetici durumlarını "players/mobs"a yazar, vuruşlar "players/mobhit"e gider
   net.setSign = (k, t) => (t ? set(ref(db, 'players/sign_' + k), t) : remove(ref(db, 'players/sign_' + k))).catch(() => {});
-  for (const k in signs) showSign(k, '');               // çevrimdışı tabelalar yerine online olanlar gelsin
+  for (const k in signs) showSign(k, '');
+  for (const id in golemCfg) setGolemCfg(id, null);     // çevrimdışı golemler yerine online olanlar gelsin
+  net.setGolem = (id, c) => (c ? set(ref(db, 'players/golem_' + id), c) : remove(ref(db, 'players/golem_' + id))).catch(() => {});               // çevrimdışı tabelalar yerine online olanlar gelsin
   net.sendMobs = st => set(ref(db, 'players/mobs'), st).catch(() => {});
   net.hitMob = (b, dmg, yaw) => push(ref(db, 'players/mobhit'), { b, dmg, yaw: +yaw.toFixed(2), from: me }).catch(() => {});
   onValue(ref(db, 'players/mobs'), s => applyMobs(s.val()));
@@ -1464,7 +1582,8 @@ async function startNetwork(name) {
     if (!isHost()) return;
     const h = s.val(); remove(s.ref);
     const a = h && animals.find(x => x.name === h.b);
-    if (a && a.bot) hitBot(a, +h.dmg || 1, +h.yaw || 0, h.from || null);
+    if (a && a.golem) hitGolem(a, +h.dmg || 1);
+    else if (a && a.bot) hitBot(a, +h.dmg || 1, +h.yaw || 0, h.from || null);
     else if (a) hitAnimal(a, Math.max(1, Math.min(12, +h.dmg || 1)), +h.yaw || 0);
   });
   const myHits = ref(db, 'players/hit_' + me);
@@ -1508,6 +1627,7 @@ async function startNetwork(name) {
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
+    if (s.key.startsWith('golem_')) { const v = s.val(); if (v && typeof v === 'object') setGolemCfg(s.key.slice(6), v); return; }
     if (s.key.startsWith('sign_')) { showSign(s.key.slice(5), String(s.val() || '').slice(0, 60)); return; }
     if (s.key === me || s.key.startsWith('save_') || s.key.startsWith('hit_') || s.key.startsWith('mob') || s.key.startsWith('chest_')) return;
     const d = s.val();
@@ -1533,7 +1653,9 @@ async function startNetwork(name) {
   onChildAdded(ref(db, 'players'), upd);
   onChildChanged(ref(db, 'players'), upd);
   onChildRemoved(ref(db, 'players'), s => {
+    if (s.key.startsWith('golem_')) { const v = s.val(); if (v && typeof v === 'object') setGolemCfg(s.key.slice(6), v); return; }
     if (s.key.startsWith('sign_')) { showSign(s.key.slice(5), ''); return; }
+    if (s.key.startsWith('golem_')) { setGolemCfg(s.key.slice(6), null); return; }
     const m = others[s.key]; if (!m) return;
     addChat('', `${m.userData.name} ayrıldı`, true);
     scene.remove(m); delete others[s.key];
