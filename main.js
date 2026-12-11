@@ -666,7 +666,7 @@ function updateAnimals(dt) {
     if (a.hurt > 0) {
       a.hurt -= dt;
       const c = a.hurt > 0 ? 0x990000 : 0x000000;
-      a.g.traverse(o => o.material && o.material.emissive.setHex(c));
+      a.g.traverse(o => o.material?.emissive?.setHex(c)); // isim etiketinin (sprite) emissive'i yok
     }
     if (p.y < -10) { scene.remove(a.g); animals.splice(i, 1); }
   }
@@ -674,14 +674,26 @@ function updateAnimals(dt) {
 let lastHit = 0;
 // Nişangahta hayvan varsa vurur; vurduysa true döner
 function tryAttack() {
-  if (!animals.length) return false;
+  const targets = animals.map(a => a.g).concat(Object.values(others));
+  if (!targets.length) return false;
   ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 4;
-  const ah = ray.intersectObjects(animals.map(a => a.g), true)[0];
+  const ah = ray.intersectObjects(targets, true).find(h => !h.object.isSprite);
   ray.far = 6;
   if (!ah) return false;
   const bh = aim(); if (bh && bh.distance < ah.distance) return false;
   const now = performance.now(); if (now - lastHit < 350) return true; lastHit = now;
-  const a = ah.object.userData.animal, tool = ITEMS[held()] || {};
+  const tool = ITEMS[held()] || {};
+  // Başka oyuncuya vurduysan hasarı Firebase üzerinden ona gönder
+  const pid = ah.object.userData.pid;
+  if (pid) {
+    const dmg = tool.toolKind === 'sword' ? 2 + tool.tier : tool.toolKind ? 2 : 1;
+    net.hitPlayer(pid, dmg, player.yaw);
+    const m = others[pid];
+    if (m) { m.traverse(o => o.material?.emissive?.setHex(0x990000)); setTimeout(() => m.traverse(o => o.material?.emissive?.setHex(0)), 250); }
+    stats.food = Math.max(0, stats.food - 0.1);
+    return true;
+  }
+  const a = ah.object.userData.animal;
   a.hp -= tool.toolKind === 'sword' ? 3 + tool.tier * 2 : tool.toolKind ? 2 : 1;
   a.hurt = 0.3; a.vy = 4;
   stats.food = Math.max(0, stats.food - 0.1);
@@ -956,7 +968,7 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
+const net = { hitPlayer() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
@@ -990,6 +1002,22 @@ async function startNetwork(name) {
   const meRef = ref(db, 'players/' + me);
   onDisconnect(meRef).remove();
 
+  // PvP: vuran kişi hedefin "hit_" kutusuna bir kayıt bırakır; hedef okuyup hasarı kendine uygular
+  net.hitPlayer = (pid, dmg, yaw) =>
+    push(ref(db, 'players/hit_' + pid), { from: name, dmg, yaw: +yaw.toFixed(2) }).catch(() => {});
+  const myHits = ref(db, 'players/hit_' + me);
+  onDisconnect(myHits).remove();
+  onChildAdded(myHits, s => {
+    const h = s.val(); remove(s.ref);
+    if (!h || dead || !started) return;
+    const kx = -Math.sin(h.yaw) * 0.7, kz = -Math.cos(h.yaw) * 0.7;   // vurduğu yöne doğru geri savrul
+    player.pos.x += kx; player.pos.z += kz;
+    if (collides(player.pos)) { player.pos.x -= kx; player.pos.z -= kz; }
+    player.vel.y = 5;
+    damage(Math.max(1, Math.min(10, +h.dmg || 1)));
+    if (dead) net.sendChat(`⚔ ${h.from} beni yendi!`);
+  });
+
   net.online = true;
   net.sendBlock = (x, y, z, t) => set(ref(db, `w2/${x}_${y}_${z}`), t);
   net.sendChat = t => push(ref(db, 'chat'), { n: name, t });
@@ -1015,7 +1043,7 @@ async function startNetwork(name) {
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
-    if (s.key === me || s.key.startsWith('save_')) return;
+    if (s.key === me || s.key.startsWith('save_') || s.key.startsWith('hit_')) return;
     const d = s.val();
     let m = others[s.key];
     if (!m) {
@@ -1031,6 +1059,7 @@ async function startNetwork(name) {
       g.fillText(String(d.n || '?').slice(0, 16), 128, 32);
       const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
       tag.scale.set(1.6, 0.4, 1); tag.position.y = 2.7; m.add(tag);
+      m.traverse(o => o.userData.pid = s.key);   // vurulunca kim olduğunu bilelim
       scene.add(m); others[s.key] = m;
       addChat('', `${d.n} oyuna katıldı`, true);
     }
@@ -1065,7 +1094,14 @@ document.addEventListener('pointerlockchange', () => {
 
 const info = document.getElementById('info');
 let prev = performance.now(), firstFrame = true;
+// Bir karede hata çıksa bile oyun donmasın: hatayı yaz, sonraki kareye devam et
+let loopErrors = 0;
 function loop(now) {
+  requestAnimationFrame(loop);
+  try { frame(now); }
+  catch (e) { if (loopErrors++ < 5) console.error('Oyun döngüsü hatası:', e); }
+}
+function frame(now) {
   const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
   rebuildSome(firstFrame ? 999 : 3); firstFrame = false;
   if (!dead) physics(dt);
@@ -1077,6 +1113,5 @@ function loop(now) {
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · T: sohbet · E: envanter`;
   renderer.render(scene, camera);
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
