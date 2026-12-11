@@ -4,8 +4,8 @@ Tarayıcıda çalışan, Three.js ile yapılmış blok tabanlı bir sandbox oyun
 
 ## Kontroller
 - **WASD** yürü, **Shift** koş, **Boşluk** zıpla, **Fare** etrafa bak
-- **Sol tık** blok kır, **Sağ tık** blok koy
-- **1-9** veya **tekerlek** blok seç
+- **Sol tık (basılı tut)** blok kır, **Sağ tık** blok koy
+- **1-9, 0** veya **tekerlek** blok seç, **E** envanter ve üretim
 
 ## Yerelde çalıştırma
 ES modülleri yüzünden dosyayı çift tıklayarak değil, bir sunucuyla aç:
@@ -22,7 +22,7 @@ npx serve .
 {
   "rules": {
     "players": { "$id": { ".read": true, ".write": true } , ".read": true },
-    "blocks":  { ".read": true, "$b": { ".write": true, ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9" } }
+    "blocks":  { ".read": true, "$b": { ".write": true, ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10" } }
   }
 }
 ```

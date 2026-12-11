@@ -5,16 +5,26 @@ import { firebaseConfig } from './firebase-config.js';
 const SIZE = 64;      // dünya genişliği (x,z)
 const HEIGHT = 32;
 const BLOCKS = {
-  1: { name: 'Çimen', color: 0x5fae3c },
-  2: { name: 'Toprak', color: 0x8b5a2b },
-  3: { name: 'Taş', color: 0x888888 },
-  4: { name: 'Odun', color: 0x6b4423 },
-  5: { name: 'Yaprak', color: 0x2e8b3a },
-  6: { name: 'Kum', color: 0xe3d18a },
-  7: { name: 'Tahta', color: 0xc19a6b },
-  8: { name: 'Tuğla', color: 0xa0432f },
-  9: { name: 'Cam', color: 0xbfe6f5, glass: true },
+  // h: kırma süresi (saniye), drop: kırınca düşen blok
+  1: { name: 'Çimen', color: 0x5fae3c, h: 0.7, drop: 2 },
+  2: { name: 'Toprak', color: 0x8b5a2b, h: 0.6 },
+  3: { name: 'Taş', color: 0x888888, h: 2.5 },
+  4: { name: 'Odun', color: 0x6b4423, h: 1.8 },
+  5: { name: 'Yaprak', color: 0x2e8b3a, h: 0.3 },
+  6: { name: 'Kum', color: 0xe3d18a, h: 0.6 },
+  7: { name: 'Tahta', color: 0xc19a6b, h: 1.4 },
+  8: { name: 'Tuğla', color: 0xa0432f, h: 3 },
+  9: { name: 'Cam', color: 0xbfe6f5, glass: true, h: 0.4 },
+  10: { name: 'Çalışma Masası', color: 0x9c6b3c, h: 1.6 },
 };
+// Tarifler: table:true olanlar yakında çalışma masası ister
+const RECIPES = [
+  { in: { 4: 1 }, out: [7, 4] },
+  { in: { 7: 4 }, out: [10, 1] },
+  { in: { 6: 2 }, out: [9, 1], table: true },
+  { in: { 3: 2, 2: 2 }, out: [8, 2], table: true },
+  { in: { 2: 1, 5: 1 }, out: [1, 1], table: true },
+];
 const NUM_BLOCKS = Object.keys(BLOCKS).length;
 
 // Piksel görünümlü doku üretici (her blok için 16x16 canvas)
@@ -27,6 +37,7 @@ function makeTexture(t) {
     if (t == 7 && y % 4 === 0) k = 0.7;                                   // tahta çizgileri
     if (t == 8 && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) k = 1.5; // tuğla harcı
     if (t == 4 && x % 5 === 0) k = 0.7;                                   // odun lifleri
+    if (t == 10 && (x % 8 === 0 || y % 8 === 0 || y < 3)) k = 0.6;       // masa ızgarası
     if (t == 9) k = (x === 0 || y === 0 || x === 15 || y === 15) ? 0.8 : 1;
     const col = base.clone().multiplyScalar(k);
     g.fillStyle = '#' + col.getHexString(); g.fillRect(x, y, 1, 1);
@@ -120,7 +131,11 @@ function setBlock(x, y, z, t, fromNet = false) {
 // ---------- Oyuncu ----------
 const player = { pos: new THREE.Vector3(SIZE / 2, 20, SIZE / 2), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; if (e.key >= '1' && e.key <= String(NUM_BLOCKS)) selectBlock(+e.key); });
+addEventListener('keydown', e => {
+  if (e.code === 'KeyE' && started) { toggleInv(); return; }
+  keys[e.code] = true;
+  if (/^[0-9]$/.test(e.key)) selectBlock(e.key === '0' ? 10 : +e.key);
+});
 addEventListener('keyup', e => keys[e.code] = false);
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
@@ -159,14 +174,60 @@ function physics(dt) {
 
 // ---------- Kır / Koy ----------
 let selected = 1;
+const hex = t => '#' + BLOCKS[t].color.toString(16).padStart(6, '0');
+const inv = JSON.parse(localStorage.getItem('inv') || '{}'); // tip -> adet
+const saveInv = () => { localStorage.setItem('inv', JSON.stringify(inv)); updateBar(); };
 const bar = document.getElementById('bar');
 for (const t in BLOCKS) {
   const d = document.createElement('div');
-  d.style.background = '#' + BLOCKS[t].color.toString(16).padStart(6, '0');
+  d.style.background = hex(t);
   d.title = BLOCKS[t].name; bar.appendChild(d);
 }
-function selectBlock(t) { selected = t; [...bar.children].forEach((d, i) => d.classList.toggle('sel', i + 1 === t)); }
-selectBlock(1);
+function updateBar() {
+  [...bar.children].forEach((d, i) => { const n = inv[i + 1] || 0; d.textContent = n || ''; d.style.opacity = n ? 1 : 0.35; });
+}
+function selectBlock(t) {
+  selected = t; [...bar.children].forEach((d, i) => d.classList.toggle('sel', i + 1 === t));
+  const nm = document.getElementById('itemname');
+  nm.textContent = BLOCKS[t].name; nm.style.opacity = 1;
+  clearTimeout(nm._t); nm._t = setTimeout(() => nm.style.opacity = 0, 1500);
+}
+selectBlock(1); updateBar();
+
+// Envanter + crafting ekranı
+const invEl = document.getElementById('inv');
+let invOpen = false;
+const nearTable = () => {
+  const p = player.pos.clone().floor();
+  for (let x = -4; x <= 4; x++) for (let y = -2; y <= 3; y++) for (let z = -4; z <= 4; z++)
+    if (getBlock(p.x + x, p.y + y, p.z + z) === 10) return true;
+  return false;
+};
+function renderInv() {
+  const table = nearTable();
+  let h = '<h2>Envanter</h2><div class="grid">';
+  for (const t in BLOCKS) if (inv[t]) h += `<div class="slot"><i style="background:${hex(t)}"></i>${BLOCKS[t].name}<b>${inv[t]}</b></div>`;
+  h += '</div><h2>Üretim ' + (table ? '(çalışma masası yakında)' : '<small>(daha fazlası için çalışma masasına yaklaş)</small>') + '</h2><div class="grid">';
+  RECIPES.forEach((r, i) => {
+    const can = (!r.table || table) && Object.entries(r.in).every(([t, n]) => (inv[t] || 0) >= n);
+    const need = Object.entries(r.in).map(([t, n]) => `${n} ${BLOCKS[t].name}`).join(' + ');
+    h += `<button class="rec" data-i="${i}" ${can ? '' : 'disabled'}>${need} → <b>${r.out[1]} ${BLOCKS[r.out[0]].name}</b>${r.table ? ' 🪵' : ''}</button>`;
+  });
+  invEl.innerHTML = h + '</div><p>Kapatmak için E</p>';
+}
+invEl.addEventListener('click', e => {
+  const b = e.target.closest('.rec'); if (!b || b.disabled) return;
+  const r = RECIPES[b.dataset.i];
+  for (const [t, n] of Object.entries(r.in)) inv[t] -= n;
+  inv[r.out[0]] = (inv[r.out[0]] || 0) + r.out[1];
+  saveInv(); renderInv();
+});
+function toggleInv() {
+  invOpen = !invOpen;
+  invEl.style.display = invOpen ? 'block' : 'none';
+  if (invOpen) { renderInv(); document.exitPointerLock(); }
+  else renderer.domElement.requestPointerLock();
+}
 addEventListener('wheel', e => selectBlock(((selected - 1 + (e.deltaY > 0 ? 1 : NUM_BLOCKS - 1)) % NUM_BLOCKS) + 1));
 
 const ray = new THREE.Raycaster(); ray.far = 6;
@@ -184,17 +245,40 @@ function aim() {
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousedown', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
+  if (e.button === 0) { mining = true; return; }
   const hit = aim();
   if (!hit) return;
   const [x, y, z] = instanceIndex[hit.object.userData.type][hit.instanceId];
-  if (e.button === 0) setBlock(x, y, z, 0);
-  else if (e.button === 2) {
+  if (e.button === 2) {
+    if (!inv[selected]) return; // survival: elinde yoksa koyamazsın
     const n = hit.face.normal; const nx = x + n.x, ny = y + n.y, nz = z + n.z;
     const p = player.pos;
     const inside = Math.floor(p.x) === nx && Math.floor(p.z) === nz && (Math.floor(p.y) === ny || Math.floor(p.y + 1) === ny);
-    if (!inside) setBlock(nx, ny, nz, selected);
+    if (!inside && !getBlock(nx, ny, nz)) { setBlock(nx, ny, nz, selected); inv[selected]--; saveInv(); }
   }
 });
+addEventListener('mouseup', e => { if (e.button === 0) mining = false; });
+
+// Süreli kırma
+let mining = false, mineKey = '', mineTime = 0;
+const prog = document.getElementById('prog');
+function updateMining(dt, hit) {
+  if (!mining || !hit) { mineKey = ''; mineTime = 0; prog.style.display = 'none'; return; }
+  const t = hit.object.userData.type;
+  const [x, y, z] = instanceIndex[t][hit.instanceId];
+  const k = key(x, y, z);
+  if (k !== mineKey) { mineKey = k; mineTime = 0; }
+  mineTime += dt;
+  const need = BLOCKS[t].h;
+  prog.style.display = 'block';
+  prog.firstElementChild.style.width = Math.min(100, (mineTime / need) * 100) + '%';
+  if (mineTime >= need) {
+    setBlock(x, y, z, 0);
+    const d = BLOCKS[t].drop || t;
+    inv[d] = (inv[d] || 0) + 1; saveInv();
+    mineKey = ''; mineTime = 0;
+  }
+}
 
 // ---------- Online (Firebase Realtime Database) ----------
 const others = {}; // id -> mesh
@@ -260,7 +344,9 @@ document.getElementById('play').onclick = () => {
   renderer.domElement.requestPointerLock();
 };
 document.addEventListener('pointerlockchange', () => {
-  menu.style.display = document.pointerLockElement === renderer.domElement ? 'none' : 'flex';
+  const locked = document.pointerLockElement === renderer.domElement;
+  if (!locked) mining = false;
+  menu.style.display = locked || invOpen ? 'none' : 'flex';
 });
 
 const info = document.getElementById('info');
@@ -269,7 +355,7 @@ function loop(now) {
   const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
   if (dirty) rebuild();
   physics(dt);
-  aim();
+  updateMining(dt, aim());
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · ${BLOCKS[selected].name}`;
   renderer.render(scene, camera);
