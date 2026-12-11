@@ -7,6 +7,12 @@ Tarayıcıda çalışan, Three.js ile yapılmış blok tabanlı bir sandbox oyun
 - **Sol tık (basılı tut)** blok kır, **Sağ tık** blok koy
 - **1-9** veya **tekerlek** hotbar, **E** envanter ve üretim, **T** sohbet
 
+## Telefonda
+- Sol alttaki joystick ile yürü, ekranın geri kalanında parmağını kaydırarak bak
+- Kısa dokun: blok koy · Basılı tut: kır
+- Zıpla, Koş, Çanta (envanter) ve Sohbet düğmeleri ekranda
+- Hotbar yuvalarına dokunarak eşya seç
+
 ## Yerelde çalıştırma
 ES modülleri yüzünden dosyayı çift tıklayarak değil, bir sunucuyla aç:
 ```

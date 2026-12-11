@@ -2,6 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>BlokDünya</title>
 <style>
   html,body{margin:0;height:100%;overflow:hidden;background:#000;font-family:sans-serif}
@@ -30,6 +31,19 @@
   #chatlog.open{overflow-y:auto;pointer-events:auto}
   #chatlog.open div.old{opacity:1}
   #chatlog .sys{color:#ff6}
+  body{touch-action:none;-webkit-user-select:none;user-select:none}
+  #joy,.tb{display:none}
+  body.touch #joy{display:block;position:fixed;left:30px;bottom:30px;width:130px;height:130px;border-radius:50%;background:#fff3;border:2px solid #fff6}
+  #joy div{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:#fffa}
+  body.touch .tb{display:flex;align-items:center;justify-content:center;position:fixed;width:64px;height:64px;border-radius:50%;background:#0006;border:2px solid #fff8;color:#fff;font:bold 15px sans-serif}
+  #bJump{right:30px;bottom:40px;width:80px!important;height:80px!important}
+  #bRun{right:125px;bottom:30px}
+  #bInv{right:30px;top:20px}
+  #bChat{right:105px;top:20px}
+  body.touch #bar{bottom:6px}
+  body.touch #bar div{width:38px;height:38px}
+  body.touch #chatlog{bottom:180px}
+  body.touch #chatin{bottom:auto;top:20px;left:50%;transform:translateX(-50%)}
   #chatin{display:none;position:fixed;left:8px;bottom:40px;width:min(420px,70vw);font-size:15px;padding:5px;background:#000a;color:#fff;border:1px solid #888}
   #inv .rec{font-size:14px;padding:6px 10px;cursor:pointer}
   #inv .rec:disabled{opacity:.45;cursor:default}
@@ -46,16 +60,22 @@
 <div id="inv"></div>
 <div id="chatlog"></div>
 <input id="chatin" maxlength="120" placeholder="Mesaj yaz, Enter ile gönder">
+<div id="joy"><div></div></div>
+<div class="tb" id="bJump">Zıpla</div>
+<div class="tb" id="bRun">Koş</div>
+<div class="tb" id="bInv">Çanta</div>
+<div class="tb" id="bChat">Sohbet</div>
 
 <div id="menu">
   <h1>BlokDünya</h1>
   <input id="name" placeholder="Oyuncu adı" maxlength="16">
   <button id="play">Oyna</button>
   <p>WASD: yürü · Shift: koş · Boşluk: zıpla · Sol tık (basılı tut): kır · Sağ tık: koy · 1-9: hotbar · E: envanter / üretim · T: sohbet</p>
+  <p class="mob">Telefonda: sol joystick yürü · sağda kaydır bak · dokun koy · basılı tut kır</p>
 </div>
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
 </script>
-<script type="module" src="main.js?v=4"></script>
+<script type="module" src="main.js?v=6"></script>
 </body>
 </html>

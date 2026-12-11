@@ -180,7 +180,18 @@ function setBlock(x, y, z, t, fromNet = false) {
 // ================= Oyuncu =================
 const player = { pos: new THREE.Vector3(SIZE / 2, 20, SIZE / 2), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
 const keys = {};
-const isLocked = () => document.pointerLockElement === renderer.domElement;
+const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0 || location.search.includes('mobil');
+let touchPlay = false;
+const isLocked = () => document.pointerLockElement === renderer.domElement || touchPlay;
+const joy = { x: 0, y: 0 };
+// Masaüstünde fareyi kilitler; telefonda tam ekrana geçip oyunu başlatır
+function lockOrPlay() {
+  if (!touch) { renderer.domElement.requestPointerLock(); return; }
+  touchPlay = true; menu.style.display = 'none';
+  const el = document.documentElement;
+  if (!document.fullscreenElement && el.requestFullscreen)
+    el.requestFullscreen().then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+}
 addEventListener('mousemove', e => {
   if (!isLocked()) return;
   player.yaw -= e.movementX * 0.002;
@@ -199,6 +210,7 @@ function physics(dt) {
   const move = new THREE.Vector3();
   if (keys.KeyW) move.add(f); if (keys.KeyS) move.sub(f);
   if (keys.KeyD) move.add(r); if (keys.KeyA) move.sub(r);
+  if (joy.x || joy.y) move.addScaledVector(f, -joy.y).addScaledVector(r, joy.x);
   move.normalize().multiplyScalar(speed);
   player.vel.x = move.x; player.vel.z = move.z;
   player.vel.y -= 25 * dt;
@@ -270,9 +282,10 @@ function renderInv() {
     const need = Object.entries(r.in).map(([t, n]) => `${n}${ic(t)}`).join(' + ');
     h += `<button class="rec" data-i="${i}" ${ok ? '' : 'disabled'} title="${r.st === 'table' ? 'Çalışma masası gerekir' : r.st === 'furnace' ? 'Fırın gerekir' : ''}">${need} → ${r.out[1]}${ic(r.out[0])} ${ITEMS[r.out[0]].name}</button>`;
   });
-  invEl.innerHTML = h + '</div><p>Kapatmak için E</p>';
+  invEl.innerHTML = h + '</div><p><button id="invClose">Kapat</button> (veya E)</p>';
 }
 invEl.addEventListener('click', e => {
+  if (e.target.id === 'invClose') { toggleInv(); return; }
   const s = e.target.closest('.slot');
   if (s) { const id = +s.dataset.id; const j = hot.indexOf(id); if (j >= 0) hot[j] = 0; hot[slot] = id; save(); return; }
   const b = e.target.closest('.rec'); if (!b || b.disabled) return;
@@ -284,7 +297,7 @@ function toggleInv() {
   invOpen = !invOpen;
   invEl.style.display = invOpen ? 'block' : 'none';
   if (invOpen) { renderInv(); menu.style.display = 'none'; document.exitPointerLock(); }
-  else { menu.style.display = 'flex'; renderer.domElement.requestPointerLock(); }
+  else { if (!touch) menu.style.display = 'flex'; lockOrPlay(); }
 }
 
 // ================= Yere düşen eşyalar =================
@@ -347,7 +360,9 @@ addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousedown', e => {
   if (!isLocked()) return;
   if (e.button === 0) { mining = true; return; }
-  if (e.button !== 2) return;
+  if (e.button === 2) place();
+});
+function place() {
   const id = held();
   if (!id || !ITEMS[id].block) return;
   const hit = aim(); if (!hit) return;
@@ -356,7 +371,7 @@ addEventListener('mousedown', e => {
   const p = player.pos;
   const inside = Math.floor(p.x) === nx && Math.floor(p.z) === nz && (Math.floor(p.y) === ny || Math.floor(p.y + 1) === ny);
   if (!inside && !getBlock(nx, ny, nz)) { setBlock(nx, ny, nz, id); inv[id]--; save(); }
-});
+}
 addEventListener('mouseup', e => { if (e.button === 0) mining = false; });
 
 function updateMining(dt, hit) {
@@ -399,7 +414,66 @@ function closeChat(send) {
   const t = chatIn.value.trim().slice(0, 120);
   if (send && t) { if (net.online) net.sendChat(t); else addChat(myName, t); }
   chatIn.value = ''; chatIn.style.display = 'none'; chatLog.classList.remove('open'); chatOpen = false;
-  renderer.domElement.requestPointerLock();
+  chatIn.blur(); lockOrPlay();
+}
+
+// ================= Dokunmatik kontroller =================
+[...bar.children].forEach((d, i) => d.addEventListener('pointerdown', e => { e.stopPropagation(); selectSlot(i); }));
+if (touch) {
+  document.body.classList.add('touch');
+  // Joystick
+  const joyEl = document.getElementById('joy'), knob = joyEl.firstElementChild;
+  let joyId = null;
+  const joyMove = t => {
+    const r = joyEl.getBoundingClientRect(), R = r.width / 2;
+    let dx = t.clientX - r.left - R, dy = t.clientY - r.top - R;
+    const len = Math.hypot(dx, dy); if (len > R) { dx *= R / len; dy *= R / len; }
+    joy.x = dx / R; joy.y = dy / R;
+    knob.style.transform = `translate(${dx}px,${dy}px)`;
+  };
+  joyEl.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; joyId = t.identifier; joyMove(t); });
+  joyEl.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === joyId) joyMove(t); });
+  const joyEnd = e => { for (const t of e.changedTouches) if (t.identifier === joyId) { joyId = null; joy.x = joy.y = 0; knob.style.transform = ''; } };
+  joyEl.addEventListener('touchend', joyEnd); joyEl.addEventListener('touchcancel', joyEnd);
+
+  // Düğmeler
+  const btn = (id, down, up) => {
+    const b = document.getElementById(id);
+    b.addEventListener('touchstart', e => { e.preventDefault(); e.stopPropagation(); down(); });
+    if (up) b.addEventListener('touchend', e => { e.preventDefault(); up(); });
+  };
+  btn('bJump', () => keys.Space = true, () => keys.Space = false);
+  btn('bRun', () => keys.ShiftLeft = !keys.ShiftLeft);
+  btn('bInv', () => toggleInv());
+  btn('bChat', () => openChat());
+
+  // Ekranda kaydır = bak · kısa dokun = koy · basılı tut = kır
+  const cv = renderer.domElement;
+  let lookId = null, lx = 0, ly = 0, startT = 0, moved = 0, holdTimer = 0;
+  cv.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (lookId !== null || !touchPlay) return;
+    const t = e.changedTouches[0];
+    lookId = t.identifier; lx = t.clientX; ly = t.clientY; startT = performance.now(); moved = 0;
+    holdTimer = setTimeout(() => { if (moved < 12) mining = true; }, 250);
+  }, { passive: false });
+  cv.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) if (t.identifier === lookId) {
+      const dx = t.clientX - lx, dy = t.clientY - ly; lx = t.clientX; ly = t.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      player.yaw -= dx * 0.006;
+      player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - dy * 0.006));
+    }
+  }, { passive: false });
+  const lookEnd = e => {
+    for (const t of e.changedTouches) if (t.identifier === lookId) {
+      clearTimeout(holdTimer);
+      if (!mining && moved < 12 && performance.now() - startT < 250) place();
+      mining = false; lookId = null;
+    }
+  };
+  cv.addEventListener('touchend', lookEnd); cv.addEventListener('touchcancel', lookEnd);
 }
 chatIn.addEventListener('keydown', e => {
   e.stopPropagation();
@@ -489,9 +563,10 @@ document.getElementById('play').onclick = () => {
   myName = nameInput.value.trim().slice(0, 16) || 'Oyuncu' + Math.floor(Math.random() * 1000);
   localStorage.setItem('name', myName);
   if (!started) { started = true; startNetwork(myName).catch(e => addChat('', 'Bağlantı hatası: ' + e.message, true)); }
-  renderer.domElement.requestPointerLock();
+  lockOrPlay();
 };
 document.addEventListener('pointerlockchange', () => {
+  if (touch) return;
   const locked = isLocked();
   if (!locked) { mining = false; for (const k in keys) keys[k] = false; }
   menu.style.display = locked || invOpen || chatOpen ? 'none' : 'flex';
