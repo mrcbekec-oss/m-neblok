@@ -19,7 +19,18 @@
   #inv h2{margin:6px 0;font-size:18px}
   #inv .grid{display:flex;flex-wrap:wrap;gap:6px}
   #inv .slot{background:#8b8b8b;color:#fff;padding:6px 8px;display:flex;align-items:center;gap:6px;text-shadow:1px 1px #000}
-  #inv .slot i{width:18px;height:18px;display:inline-block;border:1px solid #333}
+  #inv .slot{cursor:pointer}
+  #inv img,#bar div{image-rendering:pixelated}
+  #inv img{width:20px;height:20px;vertical-align:middle}
+  #inv .st{margin:2px 0 8px}
+  #bar div{background:#0006 center/30px no-repeat}
+  #chatlog{position:fixed;left:8px;bottom:70px;width:min(420px,70vw);max-height:40vh;overflow:hidden;color:#fff;font-size:15px;text-shadow:1px 1px #000;pointer-events:none}
+  #chatlog div{background:#0005;padding:2px 6px;transition:opacity .6s}
+  #chatlog div.old{opacity:0}
+  #chatlog.open{overflow-y:auto;pointer-events:auto}
+  #chatlog.open div.old{opacity:1}
+  #chatlog .sys{color:#ff6}
+  #chatin{display:none;position:fixed;left:8px;bottom:40px;width:min(420px,70vw);font-size:15px;padding:5px;background:#000a;color:#fff;border:1px solid #888}
   #inv .rec{font-size:14px;padding:6px 10px;cursor:pointer}
   #inv .rec:disabled{opacity:.45;cursor:default}
   #bar div.sel{border-color:#fff}
@@ -33,15 +44,18 @@
 <div id="itemname"></div>
 <div id="prog"><div></div></div>
 <div id="inv"></div>
+<div id="chatlog"></div>
+<input id="chatin" maxlength="120" placeholder="Mesaj yaz, Enter ile gönder">
+
 <div id="menu">
   <h1>BlokDünya</h1>
   <input id="name" placeholder="Oyuncu adı" maxlength="16">
   <button id="play">Oyna</button>
-  <p>WASD: yürü · Shift: koş · Boşluk: zıpla · Sol tık (basılı tut): kır · Sağ tık: koy · 1-9, 0: blok seç · E: envanter / üretim</p>
+  <p>WASD: yürü · Shift: koş · Boşluk: zıpla · Sol tık (basılı tut): kır · Sağ tık: koy · 1-9: hotbar · E: envanter / üretim · T: sohbet</p>
 </div>
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
 </script>
-<script type="module" src="main.js?v=3"></script>
+<script type="module" src="main.js?v=4"></script>
 </body>
 </html>
