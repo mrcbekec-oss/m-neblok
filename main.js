@@ -39,6 +39,10 @@ const ITEMS = {
   26: { name: 'Mavi Yün', color: 0x3050c0, block: true, h: 0.8, tool: 'axe' },
   27: { name: 'Sarı Yün', color: 0xe0c020, block: true, h: 0.8, tool: 'axe' },
   28: { name: 'Siyah Yün', color: 0x222222, block: true, h: 0.8, tool: 'axe' },
+  29: { name: 'Sandık', color: 0x9c6b3c, block: true, h: 2, tool: 'axe' },
+  // Kapı: ince panel; 30 kapalı (içinden geçilmez), 31 açık (geçilir). Envanterde sadece 30 olur.
+  30: { name: 'Kapı', color: 0xa07850, block: true, thin: true, h: 2, tool: 'axe' },
+  31: { name: 'Kapı', color: 0xa07850, block: true, thin: true, pass: true, h: 2, tool: 'axe', drop: () => 30, hidden: true },
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
@@ -100,6 +104,8 @@ RECIPES.push(
   { in: { 19: 2 }, out: [108, 1], st: 'table' },
   { in: { 103: 1, 106: 8 }, out: [109, 1], st: 'table' },
   { in: { 4: 1, 7: 1 }, out: [101, 1], st: 'furnace' },
+  { in: { 7: 8 }, out: [29, 1], st: 'table' },
+  { in: { 7: 6 }, out: [30, 3], st: 'table' },
 );
 ARMOR_TIERS.forEach(([, mat], ti) => ARMOR_PARTS.forEach(([, , n], pi) =>
   RECIPES.push({ in: { [mat]: n }, out: [130 + ti * 4 + pi, 1], st: 'table' })));
@@ -126,6 +132,15 @@ function itemCanvas(id) {
       if (id === 21 && (y === 3 || y === 12)) k = 0.75;
       if ([17, 18, 22, 23, 24].includes(id) && (x === 0 || y === 0 || x === 15 || y === 15)) k = 0.7;
       if (id >= 25 && id <= 28 || id === 19) k = 0.92 + Math.random() * 0.12;
+      if (id === 29) {                                 // sandık: koyu çerçeve, ortada kilit
+        if (x === 0 || y === 0 || x === 15 || y === 15 || y === 6) k = 0.55;
+        if (x >= 7 && x <= 8 && y >= 5 && y <= 8) col = new THREE.Color(0xd8c040), k = 1;
+      }
+      if (id === 30 || id === 31) {                    // kapı: dikey tahtalar, üstte iki pencere
+        if (x % 4 === 0 || x === 15) k = 0.7;
+        if (y >= 2 && y <= 6 && ((x >= 2 && x <= 6) || (x >= 9 && x <= 13))) k = 0.4;
+        if (x === 12 && y === 9) col = new THREE.Color(0x333333), k = 1;
+      }
       if (it.speck && ((x * 7 + y * 13) % 11 === 0 || (x * 3 + y * 5) % 17 === 0)) col = new THREE.Color(it.speck);
       px(x, y, col.clone().multiplyScalar(k));
     }
@@ -182,7 +197,7 @@ const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 16
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xffffff, 0x556655, 0.8));
+const hemi = new THREE.HemisphereLight(0xffffff, 0x556655, 0.8); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffffff, 0.7);
 sun.position.set(50, 100, 30); scene.add(sun);
 // Birinci şahıs el: elindeki eşya ekranın sağ altında görünür
@@ -275,7 +290,10 @@ for (const t of BLOCK_IDS) {
   const glass = ITEMS[t].glass;
   materials[t] = new THREE.MeshLambertMaterial({ map: itemTexture(t), transparent: !!glass, opacity: glass ? 0.45 : 1, depthWrite: !glass });
 }
-const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && !ITEMS[t].glass; };
+const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && ITEMS[t] && !ITEMS[t].glass && !ITEMS[t].thin; };
+// Kapılar ince panel olarak çizilir: kapalı = blok ortasında, açık = bir kenara yaslanmış
+const doorClosedGeo = new THREE.BoxGeometry(1, 1, 0.15), doorOpenGeo = new THREE.BoxGeometry(0.15, 1, 1).translate(-0.425, 0, 0);
+const geoFor = t => t === 30 ? doorClosedGeo : t === 31 ? doorOpenGeo : geo;
 const exposed = (x, y, z) =>
   !opaque(x + 1, y, z) || !opaque(x - 1, y, z) || !opaque(x, y + 1, z) ||
   (y > 0 && !opaque(x, y - 1, z)) || !opaque(x, y, z + 1) || !opaque(x, y, z - 1);
@@ -297,7 +315,7 @@ function buildChunk(ci) {
   chunks[ci] = [];
   for (const t in lists) {
     const L = lists[t], n = L.length / 3;
-    const m = new THREE.InstancedMesh(geo, materials[t], n);
+    const m = new THREE.InstancedMesh(geoFor(+t), materials[t], n);
     for (let i = 0; i < n; i++) { mat4.makeTranslation(L[i * 3] + 0.5, L[i * 3 + 1] + 0.5, L[i * 3 + 2] + 0.5); m.setMatrixAt(i, mat4); }
     m.computeBoundingSphere();
     scene.add(m); chunks[ci].push(m);
@@ -319,7 +337,7 @@ function rebuildSome(limit) {
   for (const ci of list.slice(0, limit)) { dirtyChunks.delete(ci); buildChunk(ci); }
 }
 function setBlock(x, y, z, t, fromNet = false) {
-  if (!inside(x, y, z)) return;
+  if (!inside(x, y, z) || (t && !materials[t])) return;   // bilinmeyen blok (daha yeni sürümden) yok sayılır
   world[idx(x, y, z)] = t;
   markDirty(x, z);
   if (!fromNet) net.sendBlock(x, y, z, t);
@@ -378,7 +396,7 @@ addEventListener('mousemove', e => {
   player.yaw -= e.movementX * 0.002;
   player.pitch = Math.max(-1.55, Math.min(1.55, player.pitch - e.movementY * 0.002));
 });
-const solid = (x, y, z) => getBlock(Math.floor(x), Math.floor(y), Math.floor(z)) !== 0;
+const solid = (x, y, z) => { const t = getBlock(Math.floor(x), Math.floor(y), Math.floor(z)); return t !== 0 && !ITEMS[t]?.pass; };
 function collides(p) {
   const r = 0.3;
   for (const dx of [-r, r]) for (const dz of [-r, r]) for (const dy of [0, 0.9, 1.7])
@@ -459,6 +477,16 @@ function nearBlock(type) {
 const ic = id => `<img src="${icon(id)}">`;
 let onlyCraftable = false;
 function renderInv() {
+  if (openChestKey) {                                 // sandık ekranı
+    let h = '<h2>📦 Sandık <small>(tıkla → al)</small></h2><div class="grid">';
+    const cids = Object.keys(chestView).filter(k => chestView[k] > 0 && ITEMS[k]);
+    if (!cids.length) h += '<p>Boş.</p>';
+    for (const id of cids) h += `<div class="slot cslot" data-cid="${id}">${ic(id)}${ITEMS[id].name}<b>${chestView[id]}</b></div>`;
+    h += '</div><h2>Envanter <small>(tıkla → sandığa koy)</small></h2><div class="grid">';
+    for (const id of Object.keys(inv)) h += `<div class="slot pslot" data-pid="${id}">${ic(id)}${ITEMS[id].name}<b>${inv[id]}</b></div>`;
+    invEl.innerHTML = h + '</div><p><button id="invClose">Kapat</button> (veya E)</p>';
+    return;
+  }
   const st = { table: nearBlock(10), furnace: nearBlock(13) };
   const SLOT_NAMES = { head: 'Kask', chest: 'Göğüslük', legs: 'Pantolon', feet: 'Bot' };
   let h = `<h2>Zırh <small>(🛡 ${armorDef()}/20 · tıkla → çıkar)</small></h2><div class="grid">`;
@@ -483,6 +511,8 @@ function renderInv() {
 }
 invEl.addEventListener('click', e => {
   if (e.target.id === 'invClose') { toggleInv(); return; }
+  const cs = e.target.closest('.cslot'); if (cs) { chestTake(+cs.dataset.cid); return; }
+  const ps = e.target.closest('.pslot'); if (ps) { chestPut(+ps.dataset.pid); return; }
   if (e.target.id === 'onlyOk') { onlyCraftable = e.target.checked; renderInv(); return; }
   const w = e.target.closest('.worn');
   if (w) { const s = w.dataset.slot; addItem(armor[s]); armor[s] = 0; save(); return; }   // zırhı çıkar
@@ -505,7 +535,40 @@ function toggleInv() {
   invOpen = !invOpen;
   invEl.style.display = invOpen ? 'block' : 'none';
   if (invOpen) { renderInv(); menu.style.display = 'none'; document.exitPointerLock(); }
-  else { if (!touch) menu.style.display = 'flex'; lockOrPlay(); }
+  else { closeChest(); if (!touch) menu.style.display = 'flex'; lockOrPlay(); }
+}
+
+// ================= Sandık =================
+// Online'da içerik Firebase'de "players/chest_x_y_z" altında durur (herkes aynı sandığı görür)
+let openChestKey = null, chestView = {}, chestUnsub = null;
+const localChests = JSON.parse(localStorage.getItem('chests') || '{}');
+const saveChests = () => localStorage.setItem('chests', JSON.stringify(localChests));
+function openChest(x, y, z) {
+  closeChest();
+  openChestKey = `${x}_${y}_${z}`;
+  chestView = net.online ? {} : (localChests[openChestKey] || (localChests[openChestKey] = {}));
+  if (net.online) chestUnsub = net.watchChest(openChestKey, v => { chestView = v; if (invOpen) renderInv(); });
+  if (!invOpen) toggleInv(); else renderInv();
+}
+function closeChest() { if (chestUnsub) chestUnsub(); chestUnsub = null; openChestKey = null; }
+function chestTake(id) {
+  const k = openChestKey; if (!k) return;
+  if (net.online) { net.chestTake(k, id).then(n => { if (n) addItem(id, n); }); return; }
+  const n = chestView[id] || 0; if (!n) return;
+  delete chestView[id]; saveChests(); addItem(id, n);
+}
+function chestPut(id) {
+  const k = openChestKey, n = inv[id] || 0; if (!k || !n) return;
+  inv[id] = 0; save();
+  if (net.online) { net.chestPut(k, id, n).then(ok => { if (!ok) addItem(id, n); }); return; }
+  chestView[id] = (chestView[id] || 0) + n; saveChests(); renderInv();
+}
+function breakChest(x, y, z) {
+  const k = `${x}_${y}_${z}`;
+  const spill = c => { for (const id in c || {}) if (ITEMS[id] && c[id] > 0) spawnDrop(+id, x + 0.5, y + 0.5, z + 0.5, undefined, undefined, 0.4, c[id]); };
+  if (net.online) net.chestClear(k).then(spill);
+  else { spill(localChests[k]); delete localChests[k]; saveChests(); }
+  if (openChestKey === k && invOpen) toggleInv();
 }
 
 // ================= Yere düşen eşyalar =================
@@ -513,8 +576,8 @@ const drops = [];
 const dropGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
 const dropMats = {};
 // Online'da eşya Firebase'e yazılır, herkes görür; ilk dokunan alır
-function spawnDrop(id, x, y, z, vx = (Math.random() - 0.5) * 2, vz = (Math.random() - 0.5) * 2, wait = 0.4) {
-  const d = { id, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), vx: +vx.toFixed(2), vz: +vz.toFixed(2), w: wait, t: Date.now() };
+function spawnDrop(id, x, y, z, vx = (Math.random() - 0.5) * 2, vz = (Math.random() - 0.5) * 2, wait = 0.4, n = 1) {
+  const d = { id, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), vx: +vx.toFixed(2), vz: +vz.toFixed(2), w: wait, t: Date.now(), n };
   if (net.online) net.sendDrop(d); else addDropLocal(null, d);
 }
 function addDropLocal(k, d) {
@@ -522,7 +585,7 @@ function addDropLocal(k, d) {
   const mat = dropMats[id] || (dropMats[id] = new THREE.MeshLambertMaterial({ map: itemTexture(id), transparent: !ITEMS[id].block, alphaTest: 0.1 }));
   const m = new THREE.Mesh(dropGeo, mat);
   m.position.set(d.x, d.y, d.z); scene.add(m);
-  drops.push({ m, id, k, vy: 3, vx: d.vx, vz: d.vz, wait: d.w ?? 0.4, t: 0 });
+  drops.push({ m, id, k, n: Math.max(1, Math.min(999, +d.n || 1)), vy: 3, vx: d.vx, vz: d.vz, wait: d.w ?? 0.4, t: 0 });
 }
 function removeDropLocal(k) {
   const i = drops.findIndex(d => d.k === k);
@@ -551,9 +614,9 @@ function updateDrops(dt) {
     if (d.t > d.wait && dist < 2.2 && !dead && !d.claiming) {   // mıknatıs gibi çek
       p.lerp(me, Math.min(1, dt * 10));
       if (dist < 0.6) {
-        if (!d.k) { addItem(d.id); scene.remove(d.m); drops.splice(i, 1); continue; }
+        if (!d.k) { addItem(d.id, d.n); scene.remove(d.m); drops.splice(i, 1); continue; }
         d.claiming = true;                           // online: aynı anda iki kişi alamasın
-        net.claimDrop(d.k).then(ok => { if (ok) addItem(d.id); removeDropLocal(d.k); });
+        net.claimDrop(d.k).then(ok => { if (ok) addItem(d.id, d.n); removeDropLocal(d.k); });
       }
     }
     if (d.t > 300 || p.y < -10) { if (d.k) net.removeDrop(d.k); scene.remove(d.m); drops.splice(i, 1); }
@@ -594,8 +657,24 @@ addEventListener('mousedown', e => {
 });
 // Elde yiyecek varsa ye, yoksa blok koy
 function useItem() {
+  // Önce baktığın bloğa bak: sandıksa aç, kapıysa aç/kapa
+  const hit = aim();
+  if (hit && hit.t === 29) { openChest(hit.x, hit.y, hit.z); return; }
+  if (hit && (hit.t === 30 || hit.t === 31)) { toggleDoor(hit.x, hit.y, hit.z); handSwing = 0.25; return; }
   const id = held();
   if (id && ITEMS[id].food) eat(id); else place();
+}
+// Kapının iki yarısını birlikte aç/kapa
+function doorHalves(x, y, z) {
+  const isDoor = t => t === 30 || t === 31;
+  const ys = [y];
+  if (isDoor(getBlock(x, y + 1, z))) ys.push(y + 1);
+  if (isDoor(getBlock(x, y - 1, z))) ys.push(y - 1);
+  return ys;
+}
+function toggleDoor(x, y, z) {
+  const nt = getBlock(x, y, z) === 30 ? 31 : 30;
+  for (const yy of doorHalves(x, y, z)) setBlock(x, yy, z, nt);
 }
 function place() {
   const id = held();
@@ -604,7 +683,13 @@ function place() {
   const nx = hit.x + hit.normal[0], ny = hit.y + hit.normal[1], nz = hit.z + hit.normal[2];
   const p = player.pos;
   const inPlayer = Math.floor(p.x) === nx && Math.floor(p.z) === nz && (Math.floor(p.y) === ny || Math.floor(p.y + 1) === ny);
-  if (!inPlayer && ny < HEIGHT && !getBlock(nx, ny, nz)) { setBlock(nx, ny, nz, id); inv[id]--; save(); handSwing = 0.25; }
+  if (inPlayer || ny >= HEIGHT || getBlock(nx, ny, nz)) return;
+  if (id === 30) {                                   // kapı iki blok boyunda
+    const inPlayer2 = Math.floor(p.x) === nx && Math.floor(p.z) === nz && Math.floor(p.y) === ny + 1;
+    if (ny + 1 >= HEIGHT || getBlock(nx, ny + 1, nz) || inPlayer2) return;
+    setBlock(nx, ny + 1, nz, 30);
+  }
+  setBlock(nx, ny, nz, id); inv[id]--; save(); handSwing = 0.25;
 }
 addEventListener('mouseup', e => { if (e.button === 0) mining = false; });
 
@@ -619,6 +704,8 @@ function updateMining(dt, hit) {
   prog.firstElementChild.style.width = Math.min(100, (mineTime / time) * 100) + '%';
   prog.firstElementChild.style.background = canDrop ? '#fff' : '#e55';
   if (mineTime >= time) {
+    if (t === 30 || t === 31) for (const yy of doorHalves(x, y, z)) if (yy !== y) setBlock(x, yy, z, 0); // diğer yarı da gider
+    if (t === 29) breakChest(x, y, z);                 // içindekiler yere saçılır
     setBlock(x, y, z, 0);
     if (canDrop) { const d = ITEMS[t].drop ? ITEMS[t].drop() : t; if (d) spawnDrop(d, x + 0.5, y + 0.5, z + 0.5); }
     mineKey = ''; mineTime = 0;
@@ -722,7 +809,21 @@ function makeHumanoid(shirt, pants, extra) {
   for (const sx of [-1, 1]) box(0.07, 0.07, 0.02, 0x111111, sx * 0.1, 1.72, 0.23);
   const hand = new THREE.Group(); hand.position.set(0, -0.6, 0.15); arms[1].add(hand);   // elde tutulan eşya buraya
   if (extra) extra(box);
-  return { g, legs, arms, hand };
+  // Zırh parçaları: başta gizli, giyilince eşyanın rengiyle görünür
+  const A = {
+    head: [box(0.52, 0.28, 0.52, 0, 0, 1.86, 0)],
+    chest: [box(0.62, 0.74, 0.36, 0, 0, 1.1, 0), ...arms.map(a => box(0.25, 0.3, 0.27, 0, 0, -0.1, 0, a))],
+    legs: legs.map(l => box(0.29, 0.5, 0.31, 0, 0, -0.25, 0, l)),
+    feet: legs.map(l => box(0.29, 0.22, 0.33, 0, 0, -0.65, 0.02, l)),
+  };
+  for (const s in A) A[s].forEach(m => m.visible = false);
+  const setArmor = ids => {
+    ['head', 'chest', 'legs', 'feet'].forEach((s, i) => {
+      const it = ITEMS[ids?.[i]];
+      A[s].forEach(m => { m.visible = !!it; if (it) m.material.color.setHex(it.color); });
+    });
+  };
+  return { g, legs, arms, hand, setArmor };
 }
 // Bir eşyanın elde görünen 3D hali: blok küçük küp, diğerleri yassı resim
 const heldGeoBlock = new THREE.BoxGeometry(1, 1, 1), heldGeoFlat = new THREE.BoxGeometry(1, 1, 0.06);
@@ -922,7 +1023,8 @@ function nameTag(text, color = '#fff') {
   return tag;
 }
 function makeBot(name) {
-  const H = makeHumanoid(0xb02020, 0x333355, box => box(0.5, 0.18, 0.5, 0xbbbbbb, 0, 1.92, 0)); // kırmızı tunik + miğfer
+  const H = makeHumanoid(0xb02020, 0x333355);         // kırmızı tunik
+  H.setArmor([138, 0, 0, 141]);                       // demir kask + demir bot
   const g = H.g;
   setHandItem(H.hand, 121);                                   // elinde demir kılıç
   const tag = nameTag('⚔ ' + name, '#ff8080'); tag.position.y = 2.4; g.add(tag);
@@ -1039,7 +1141,7 @@ function botThink(a, dt) {
   a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
   a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
   // 1) Saldırı: en yakın oyuncu 12 blok içindeyse ya da ona biri vurduysa peşine düşer
-  let tgt = null, best = 12;
+  let tgt = null, best = isNight ? 20 : 12;              // gece daha uzaktan fark ederler
   for (const t of botTargets()) {
     const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z);
     if (Math.abs(t.pos.y - p.y) > 6) continue;
@@ -1206,7 +1308,7 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
+const net = { watchChest: () => () => {}, chestTake: async () => 0, chestPut: async () => false, chestClear: async () => ({}), hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
@@ -1249,6 +1351,24 @@ async function startNetwork(name) {
   net.sendMobs = st => set(ref(db, 'players/mobs'), st).catch(() => {});
   net.hitMob = (b, dmg, yaw) => push(ref(db, 'players/mobhit'), { b, dmg, yaw: +yaw.toFixed(2), from: me }).catch(() => {});
   onValue(ref(db, 'players/mobs'), s => applyMobs(s.val()));
+  // Sandıklar: anahtarlar "i<id>" (sayısal anahtarlar Firebase'de diziye dönüşmesin)
+  const chestRef = k => ref(db, 'players/chest_' + k);
+  const fromDb = v => Object.fromEntries(Object.entries(v || {}).map(([k, n]) => [k.slice(1), n]));
+  net.watchChest = (k, cb) => onValue(chestRef(k), s => cb(fromDb(s.val())));
+  net.chestTake = (k, id) => {
+    let n = 0;
+    return runTransaction(chestRef(k), cur => {
+      n = 0; if (!cur) return null;
+      n = cur['i' + id] || 0; const c = { ...cur }; delete c['i' + id]; return c;
+    }).then(r => r.committed ? n : 0).catch(() => 0);
+  };
+  net.chestPut = (k, id, n) => runTransaction(chestRef(k), cur => {
+    const c = { ...(cur || {}) }; c['i' + id] = (c['i' + id] || 0) + n; return c;
+  }).then(r => r.committed).catch(() => false);
+  net.chestClear = k => {
+    let got = null;
+    return runTransaction(chestRef(k), cur => { got = cur; return null; }).then(() => fromDb(got)).catch(() => ({}));
+  };
   onChildAdded(ref(db, 'players/mobhit'), s => {
     if (!isHost()) return;
     const h = s.val(); remove(s.ref);
@@ -1269,7 +1389,10 @@ async function startNetwork(name) {
   });
 
   net.online = true;
-  net.sendBlock = (x, y, z, t) => set(ref(db, `w2/${x}_${y}_${z}`), t);
+  let warned = false;
+  net.sendBlock = (x, y, z, t) => set(ref(db, `w2/${x}_${y}_${z}`), t).catch(() => {
+    if (!warned) { warned = true; addChat('', '⚠ Bu blok başkalarına gönderilemedi: Firebase kuralında w2 sınırı 255 olmalı (README).', true); }
+  });
   net.sendChat = t => push(ref(db, 'chat'), { n: name, t });
   net.sendDrop = d => push(ref(db, 'drops'), d).catch(() => addDropLocal(null, d)); // kural izin vermezse yerelde kalsın
   net.removeDrop = k => remove(ref(db, 'drops/' + k));
@@ -1284,7 +1407,7 @@ async function startNetwork(name) {
   let last = 0;
   net.sendPos = () => {
     const now = performance.now(); if (now - last < 100) return; last = now;
-    set(meRef, { n: name, x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2), hp: Math.ceil(stats.hp), h: held() });
+    set(meRef, { n: name, x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2), hp: Math.ceil(stats.hp), h: held(), a: [armor.head, armor.chest, armor.legs, armor.feet] });
   };
 
   const applyBlock = s => { const [x, y, z] = s.key.split('_').map(Number); setBlock(x, y, z, s.val(), true); };
@@ -1293,7 +1416,7 @@ async function startNetwork(name) {
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
-    if (s.key === me || s.key.startsWith('save_') || s.key.startsWith('hit_') || s.key.startsWith('mob')) return;
+    if (s.key === me || s.key.startsWith('save_') || s.key.startsWith('hit_') || s.key.startsWith('mob') || s.key.startsWith('chest_')) return;
     const d = s.val();
     let m = others[s.key];
     if (!m) {
@@ -1312,6 +1435,7 @@ async function startNetwork(name) {
     u.target.set(d.x, d.y, d.z); u.yaw = d.r + Math.PI; u.name = d.n;
     u.hp = d.hp ?? 20; u.bar.userData.set(u.hp, 20);
     setHandItem(u.H.hand, d.h || 0);
+    const ak = String(d.a || ''); if (u.armorKey !== ak) { u.armorKey = ak; u.H.setArmor(d.a || []); }
   };
   onChildAdded(ref(db, 'players'), upd);
   onChildChanged(ref(db, 'players'), upd);
@@ -1348,6 +1472,21 @@ function loop(now) {
   requestAnimationFrame(loop);
   try { frame(now); }
   catch (e) { if (loopErrors++ < 5) console.error('Oyun döngüsü hatası:', e); }
+}
+// Gece-gündüz: 10 dakikalık gün, saate bağlı olduğu için herkes aynı anda gece/gündüz yaşar
+const DAY_LEN = 600, skyDay = new THREE.Color(0x87ceeb), skyNight = new THREE.Color(0x0b1026), skySet = new THREE.Color(0xf08a4b);
+let isNight = false;
+function updateSky() {
+  const t = (Date.now() / 1000 % DAY_LEN) / DAY_LEN;          // 0 = gün doğumu
+  const h = Math.sin(t * Math.PI * 2);                          // güneş yüksekliği (-1..1)
+  const k = Math.max(0, Math.min(1, (h + 0.15) / 0.4));         // 0 gece, 1 gündüz
+  const sky = skyNight.clone().lerp(skyDay, k);
+  const dusk = Math.max(0, 1 - Math.abs(h) / 0.2) * 0.5;        // doğuş/batışta turuncu
+  sky.lerp(skySet, dusk * k);
+  scene.background.copy(sky); scene.fog.color.copy(sky);
+  hemi.intensity = 0.25 + 0.6 * k; sun.intensity = 0.75 * k;
+  sun.position.set(Math.cos(t * Math.PI * 2) * 100, Math.max(10, h * 100), 30);
+  isNight = k < 0.3;
 }
 // Elindeki eşyayı göster ve vururken/kazarken salla
 function updateHand(dt) {
@@ -1389,9 +1528,10 @@ function frame(now) {
   updateStats(dt);
   updateHand(dt);
   updateOthers(dt);
+  updateSky();
   fadeChat();
   net.sendPos();
-  info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · T: sohbet · E: envanter`;
+  info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · ${isNight ? '🌙 Gece (askerler daha uzaktan görür)' : '☀ Gündüz'} · T: sohbet · E: envanter`;
   renderer.render(scene, camera);
 }
 requestAnimationFrame(loop);
