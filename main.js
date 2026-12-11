@@ -13,7 +13,7 @@ const ITEMS = {
   3: { name: 'Taş', color: 0x888888, block: true, h: 1.6, tool: 'pick', need: 1 },
   4: { name: 'Odun', color: 0x6b4423, block: true, h: 2, tool: 'axe' },
   5: { name: 'Yaprak', color: 0x2e8b3a, block: true, h: 0.3, tool: 'axe',
-       drop: () => { const r = Math.random(); return r < 0.12 ? 100 : r < 0.4 ? 5 : 0; } },
+       drop: () => { const r = Math.random(); return r < 0.06 ? 103 : r < 0.18 ? 100 : r < 0.45 ? 5 : 0; } },
   6: { name: 'Kum', color: 0xe3d18a, block: true, h: 0.75, tool: 'shovel' },
   7: { name: 'Tahta', color: 0xc19a6b, block: true, h: 1.5, tool: 'axe' },
   8: { name: 'Tuğla', color: 0xa0432f, block: true, h: 2.5, tool: 'pick', need: 1 },
@@ -25,6 +25,10 @@ const ITEMS = {
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
+  // food: açlık barını kaç puan doldurur (20 = tam)
+  103: { name: 'Elma', color: 0xd8282a, food: 4 },
+  104: { name: 'Çiğ Et', color: 0xe8848a, food: 2 },
+  105: { name: 'Pişmiş Et', color: 0x9a5a2e, food: 8 },
 };
 const BLOCK_IDS = Object.keys(ITEMS).map(Number).filter(i => ITEMS[i].block);
 
@@ -48,6 +52,7 @@ RECIPES.push(
   { in: { 6: 2, 101: 1 }, out: [9, 2], st: 'furnace' },
   { in: { 2: 2, 101: 1 }, out: [8, 2], st: 'furnace' },
   { in: { 4: 2 }, out: [101, 1], st: 'furnace' },
+  { in: { 104: 2, 101: 1 }, out: [105, 2], st: 'furnace' },
 );
 
 // ================= Doku / ikon çizimi =================
@@ -82,6 +87,11 @@ function itemCanvas(id) {
       sword: [[13, 2], [12, 3], [11, 4], [10, 5], [9, 6], [8, 7], [7, 8], [12, 2], [13, 3], [6, 8], [7, 9], [5, 9], [7, 11]],
     };
     for (const [x, y] of shapes[it.toolKind]) px(x, y, head), px(x, y + 1, head.clone().multiplyScalar(0.75));
+  } else if (it.food) {
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++)
+      if ((x - 8) ** 2 + (y - 9) ** 2 < 26) px(x, y, base.clone().multiplyScalar(0.8 + Math.random() * 0.4));
+    if (id === 103) px(8, 2, new THREE.Color(0x5a3a1a)), px(8, 3, new THREE.Color(0x5a3a1a)), px(9, 3, new THREE.Color(0x3a8a2a));
+    if (id !== 103) for (let y = 11; y < 15; y++) px(3, y, new THREE.Color(0xf4ecd8)), px(4, y, new THREE.Color(0xf4ecd8));
   } else if (id === 100) {
     for (let i = 3; i < 14; i++) px(i, 16 - i, base), px(i + 1, 16 - i, base.clone().multiplyScalar(0.7));
   } else {
@@ -178,7 +188,13 @@ function setBlock(x, y, z, t, fromNet = false) {
 }
 
 // ================= Oyuncu =================
-const player = { pos: new THREE.Vector3(SIZE / 2, 20, SIZE / 2), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
+// Doğma noktası: haritanın ortasında en üstteki bloğun üstü (düşme hasarı almamak için)
+function spawnPoint() {
+  const c = Math.floor(SIZE / 2);
+  let y = HEIGHT - 1; while (y > 0 && !getBlock(c, y, c)) y--;
+  return new THREE.Vector3(c + 0.5, y + 1.01, c + 0.5);
+}
+const player = { pos: spawnPoint(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
 const keys = {};
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0 || location.search.includes('mobil');
 let touchPlay = false;
@@ -220,10 +236,11 @@ function physics(dt) {
     player.pos[axis] += player.vel[axis] * dt;
     if (collides(player.pos)) {
       player.pos[axis] = old;
+      if (axis === 'y' && player.vel.y < -15) damage(Math.floor((-player.vel.y - 13) / 1.5)); // düşme hasarı
       if (axis === 'y') { player.onGround = player.vel.y < 0; player.vel.y = 0; }
     } else if (axis === 'y') player.onGround = false;
   }
-  if (player.pos.y < -20) player.pos.set(SIZE / 2, 25, SIZE / 2);
+  if (player.pos.y < -20) { player.pos.copy(spawnPoint()); player.vel.set(0, 0, 0); }
   camera.position.set(player.pos.x, player.pos.y + 1.6, player.pos.z);
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
 }
@@ -304,11 +321,29 @@ function toggleInv() {
 const drops = [];
 const dropGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
 const dropMats = {};
-function spawnDrop(id, x, y, z) {
+// Online'da eşya Firebase'e yazılır, herkes görür; ilk dokunan alır
+function spawnDrop(id, x, y, z, vx = (Math.random() - 0.5) * 2, vz = (Math.random() - 0.5) * 2, wait = 0.4) {
+  const d = { id, x: +x.toFixed(2), y: +y.toFixed(2), z: +z.toFixed(2), vx: +vx.toFixed(2), vz: +vz.toFixed(2), w: wait, t: Date.now() };
+  if (net.online) net.sendDrop(d); else addDropLocal(null, d);
+}
+function addDropLocal(k, d) {
+  const id = d.id; if (!ITEMS[id]) return;
   const mat = dropMats[id] || (dropMats[id] = new THREE.MeshLambertMaterial({ map: itemTexture(id), transparent: !ITEMS[id].block, alphaTest: 0.1 }));
   const m = new THREE.Mesh(dropGeo, mat);
-  m.position.set(x, y, z); scene.add(m);
-  drops.push({ m, id, vy: 3, vx: (Math.random() - 0.5) * 2, vz: (Math.random() - 0.5) * 2, t: 0 });
+  m.position.set(d.x, d.y, d.z); scene.add(m);
+  drops.push({ m, id, k, vy: 3, vx: d.vx, vz: d.vz, wait: d.w ?? 0.4, t: 0 });
+}
+function removeDropLocal(k) {
+  const i = drops.findIndex(d => d.k === k);
+  if (i >= 0) { scene.remove(drops[i].m); drops.splice(i, 1); }
+}
+// Elindeki eşyadan birini ileri fırlat
+function throwItem() {
+  const id = held(); if (!id || dead) return;
+  inv[id]--; save();
+  const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
+  const c = camera.position;
+  spawnDrop(id, c.x + dir.x * 0.5, c.y - 0.3, c.z + dir.z * 0.5, dir.x * 7, dir.z * 7, 1.5);
 }
 function updateDrops(dt) {
   const me = player.pos.clone(); me.y += 0.8;
@@ -317,16 +352,20 @@ function updateDrops(dt) {
     d.t += dt; d.vy -= 20 * dt;
     const nx = p.x + d.vx * dt, nz = p.z + d.vz * dt;
     if (!solid(nx, p.y, nz)) { p.x = nx; p.z = nz; }
-    d.vx *= 0.9; d.vz *= 0.9;
+    const fr = Math.exp(-2.5 * dt); d.vx *= fr; d.vz *= fr;
     const ny = p.y + d.vy * dt;
     if (solid(p.x, ny - 0.15, p.z)) { p.y = Math.floor(ny - 0.15) + 1.15; d.vy = 0; } else p.y = ny;
     d.m.rotation.y += dt * 2;
     const dist = p.distanceTo(me);
-    if (d.t > 0.4 && dist < 2.2) {                 // mıknatıs gibi çek
+    if (d.t > d.wait && dist < 2.2 && !dead && !d.claiming) {   // mıknatıs gibi çek
       p.lerp(me, Math.min(1, dt * 10));
-      if (dist < 0.6) { addItem(d.id); scene.remove(d.m); drops.splice(i, 1); }
+      if (dist < 0.6) {
+        if (!d.k) { addItem(d.id); scene.remove(d.m); drops.splice(i, 1); continue; }
+        d.claiming = true;                           // online: aynı anda iki kişi alamasın
+        net.claimDrop(d.k).then(ok => { if (ok) addItem(d.id); removeDropLocal(d.k); });
+      }
     }
-    if (d.t > 300 || p.y < -10) { scene.remove(d.m); drops.splice(i, 1); }
+    if (d.t > 300 || p.y < -10) { if (d.k) net.removeDrop(d.k); scene.remove(d.m); drops.splice(i, 1); }
   }
 }
 
@@ -359,9 +398,15 @@ const prog = document.getElementById('prog');
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousedown', e => {
   if (!isLocked()) return;
-  if (e.button === 0) { mining = true; return; }
-  if (e.button === 2) place();
+  if (dead) return;
+  if (e.button === 0) { if (!tryAttack()) mining = true; return; }
+  if (e.button === 2) useItem();
 });
+// Elde yiyecek varsa ye, yoksa blok koy
+function useItem() {
+  const id = held();
+  if (id && ITEMS[id].food) eat(id); else place();
+}
 function place() {
   const id = held();
   if (!id || !ITEMS[id].block) return;
@@ -390,6 +435,149 @@ function updateMining(dt, hit) {
     if (canDrop) { const d = ITEMS[t].drop ? ITEMS[t].drop() : t; if (d) spawnDrop(d, x + 0.5, y + 0.5, z + 0.5); }
     mineKey = ''; mineTime = 0;
   }
+}
+
+// ================= Can & açlık =================
+const stats = JSON.parse(localStorage.getItem('stats') || '{"hp":20,"food":20}');
+const hpBar = document.querySelector('#stats .hp b'), foodBar = document.querySelector('#stats .fd b');
+const hurtEl = document.getElementById('hurt'), deadEl = document.getElementById('dead');
+let dead = false, regenT = 0, starveT = 0, saveT = 0;
+function drawStats() {
+  hpBar.style.width = (stats.hp / 20) * 100 + '%';
+  foodBar.style.width = (stats.food / 20) * 100 + '%';
+}
+function damage(n) {
+  if (dead || n <= 0) return;
+  stats.hp = Math.max(0, stats.hp - n);
+  hurtEl.style.opacity = 0.5; setTimeout(() => hurtEl.style.opacity = 0, 150);
+  if (stats.hp <= 0) die();
+  drawStats();
+}
+function die() {
+  dead = true; mining = false; joy.x = joy.y = 0;
+  for (const k in keys) keys[k] = false;
+  deadEl.style.display = 'flex'; menu.style.display = 'none';
+  document.exitPointerLock();
+}
+document.getElementById('respawn').onclick = () => {
+  stats.hp = 20; stats.food = 20; dead = false;
+  player.pos.copy(spawnPoint()); player.vel.set(0, 0, 0);
+  deadEl.style.display = 'none'; drawStats(); lockOrPlay();
+};
+function eat(id) {
+  if (stats.food >= 20) return;
+  stats.food = Math.min(20, stats.food + ITEMS[id].food);
+  inv[id]--; save(); drawStats();
+}
+function updateStats(dt) {
+  if (dead || !started) return;
+  const moving = joy.x || joy.y || keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD;
+  stats.food = Math.max(0, stats.food - dt * (moving ? (keys.ShiftLeft ? 0.05 : 0.02) : 0.008));
+  if (stats.food >= 17 && stats.hp < 20) {          // tokken can yenilenir
+    regenT += dt; if (regenT > 2) { regenT = 0; stats.hp = Math.min(20, stats.hp + 1); stats.food -= 0.5; }
+  }
+  if (stats.food <= 0) { starveT += dt; if (starveT > 4) { starveT = 0; damage(1); } } // açlık
+  if ((saveT += dt) > 2) { saveT = 0; localStorage.setItem('stats', JSON.stringify(stats)); }
+  drawStats();
+}
+drawStats();
+
+// ================= Hayvanlar =================
+const ANIMALS = {
+  koyun: { hp: 8, body: 0xeeeeee, head: 0xd8c8b0, leg: 0xd8c8b0, size: [0.9, 0.8, 1.3], legH: 0.5, meat: [1, 2] },
+  inek: { hp: 10, body: 0x5a3a22, head: 0x5a3a22, leg: 0x5a3a22, spots: 0xffffff, size: [0.9, 0.9, 1.5], legH: 0.6, meat: [1, 3] },
+  tavuk: { hp: 4, body: 0xffffff, head: 0xffffff, leg: 0xf0a020, beak: 0xf0a020, size: [0.4, 0.45, 0.55], legH: 0.3, meat: [1, 1] },
+};
+const animals = [];
+function makeAnimal(type, x, y, z) {
+  const A = ANIMALS[type], [w, h, l] = A.size;
+  const g = new THREE.Group();
+  const box = (sx, sy, sz, col, px, py, pz, parent = g) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshLambertMaterial({ color: col }));
+    m.position.set(px, py, pz); parent.add(m); return m;
+  };
+  box(w, h, l, A.body, 0, A.legH + h / 2, 0);
+  if (A.spots) box(w + 0.02, h * 0.5, l * 0.35, A.spots, 0, A.legH + h * 0.6, 0.15);
+  const hs = type === 'tavuk' ? 0.3 : 0.5, hy = A.legH + h * 0.9, hz = l / 2 + hs * 0.3;
+  box(hs, hs, hs, A.head, 0, hy, hz);
+  for (const sx of [-1, 1]) box(0.07, 0.07, 0.02, 0x111111, sx * hs * 0.3, hy + hs * 0.15, hz + hs / 2 + 0.01);
+  if (A.beak) box(0.12, 0.08, 0.12, A.beak, 0, hy - 0.04, hz + hs / 2 + 0.05);
+  const lw = type === 'tavuk' ? 0.06 : 0.18;
+  const lp = type === 'tavuk' ? [[-0.1, 0], [0.1, 0]]
+    : [[-w / 2 + lw / 2, l / 2 - lw / 2], [w / 2 - lw / 2, l / 2 - lw / 2], [-w / 2 + lw / 2, -l / 2 + lw / 2], [w / 2 - lw / 2, -l / 2 + lw / 2]];
+  const legs = lp.map(([lx, lz]) => {
+    const pivot = new THREE.Group(); pivot.position.set(lx, A.legH, lz); g.add(pivot);
+    box(lw, A.legH, lw, A.leg, 0, -A.legH / 2, 0, pivot);
+    return pivot;
+  });
+  g.position.set(x, y, z); scene.add(g);
+  const a = { type, g, legs, hp: A.hp, yaw: Math.random() * 6.28, vy: 0, onGround: false, walk: 0, timer: 0, flee: 0, hurt: 0, phase: 0 };
+  g.traverse(o => o.userData.animal = a);
+  animals.push(a);
+}
+function surfaceY(x, z) {
+  for (let y = HEIGHT - 1; y >= 0; y--) { const t = getBlock(x, y, z); if (t) return t === 1 ? y + 1 : -1; }
+  return -1;
+}
+function spawnAnimals() {
+  const types = Object.keys(ANIMALS);
+  for (let tries = 0; animals.length < 10 && tries < 200; tries++) {
+    const x = 2 + Math.floor(Math.random() * (SIZE - 4)), z = 2 + Math.floor(Math.random() * (SIZE - 4));
+    const y = surfaceY(x, z);
+    if (y > 0) makeAnimal(types[Math.floor(Math.random() * types.length)], x + 0.5, y, z + 0.5);
+  }
+}
+let spawnT = 0;
+function updateAnimals(dt) {
+  if ((spawnT -= dt) <= 0) { spawnT = 20; spawnAnimals(); }
+  for (let i = animals.length - 1; i >= 0; i--) {
+    const a = animals[i], p = a.g.position;
+    if ((a.timer -= dt) <= 0 && a.flee <= 0) { a.timer = 2 + Math.random() * 4; a.walk = Math.random() < 0.6 ? 1 : 0; a.yaw = Math.random() * Math.PI * 2; }
+    let speed = 1.1;
+    if (a.flee > 0) { a.flee -= dt; a.walk = 1; speed = 3.2; }
+    const step = a.walk * speed * dt;
+    const nx = p.x + Math.sin(a.yaw) * step, nz = p.z + Math.cos(a.yaw) * step;
+    const out = nx < 0.5 || nz < 0.5 || nx > SIZE - 0.5 || nz > SIZE - 0.5;
+    if (out || solid(nx, p.y + 0.1, nz)) {
+      if (!out && a.onGround && !solid(nx, p.y + 1.1, nz) && !solid(p.x, p.y + 2.1, p.z)) a.vy = 6.5; // bir blok zıpla
+      else a.yaw += Math.PI / 2 + Math.random();
+    } else { p.x = nx; p.z = nz; }
+    a.vy -= 20 * dt;
+    const ny = p.y + a.vy * dt;
+    if (solid(p.x, ny, p.z)) { if (a.vy < 0) { p.y = Math.floor(ny) + 1; a.onGround = true; } a.vy = 0; }
+    else { p.y = ny; a.onGround = false; }
+    a.g.rotation.y = a.yaw;
+    a.phase += step * 6;
+    a.legs.forEach((lg, j) => lg.rotation.x = a.walk ? Math.sin(a.phase + (j % 2 ? Math.PI : 0)) * 0.6 : 0);
+    if (a.hurt > 0) {
+      a.hurt -= dt;
+      const c = a.hurt > 0 ? 0x990000 : 0x000000;
+      a.g.traverse(o => o.material && o.material.emissive.setHex(c));
+    }
+    if (p.y < -10) { scene.remove(a.g); animals.splice(i, 1); }
+  }
+}
+let lastHit = 0;
+// Nişangahta hayvan varsa vurur; vurduysa true döner
+function tryAttack() {
+  if (!animals.length) return false;
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera); ray.far = 4;
+  const ah = ray.intersectObjects(animals.map(a => a.g), true)[0];
+  ray.far = 6;
+  if (!ah) return false;
+  const bh = aim(); if (bh && bh.distance < ah.distance) return false;
+  const now = performance.now(); if (now - lastHit < 350) return true; lastHit = now;
+  const a = ah.object.userData.animal, tool = ITEMS[held()] || {};
+  a.hp -= tool.toolKind === 'sword' ? 3 + tool.tier * 2 : tool.toolKind ? 2 : 1;
+  a.hurt = 0.3; a.flee = 4; a.timer = 0; a.vy = 4;
+  a.yaw = Math.atan2(a.g.position.x - player.pos.x, a.g.position.z - player.pos.z); // oyuncudan kaç
+  stats.food = Math.max(0, stats.food - 0.1);
+  if (a.hp <= 0) {
+    const [mn, mx] = ANIMALS[a.type].meat, p = a.g.position;
+    for (let n = mn + Math.floor(Math.random() * (mx - mn + 1)); n > 0; n--) spawnDrop(104, p.x, p.y + 0.5, p.z);
+    scene.remove(a.g); animals.splice(animals.indexOf(a), 1);
+  }
+  return true;
 }
 
 // ================= Sohbet =================
@@ -446,6 +634,7 @@ if (touch) {
   btn('bRun', () => keys.ShiftLeft = !keys.ShiftLeft);
   btn('bInv', () => toggleInv());
   btn('bChat', () => openChat());
+  btn('bDrop', () => throwItem());
 
   // Ekranda kaydır = bak · kısa dokun = koy · basılı tut = kır
   const cv = renderer.domElement;
@@ -469,7 +658,7 @@ if (touch) {
   const lookEnd = e => {
     for (const t of e.changedTouches) if (t.identifier === lookId) {
       clearTimeout(holdTimer);
-      if (!mining && moved < 12 && performance.now() - startT < 250) place();
+      if (!mining && !dead && moved < 12 && performance.now() - startT < 250 && !tryAttack()) useItem();
       mining = false; lookId = null;
     }
   };
@@ -490,6 +679,7 @@ addEventListener('keydown', e => {
   if (chatOpen) return;
   if (e.code === 'KeyT' && started && isLocked()) { e.preventDefault(); openChat(); return; }
   if (e.code === 'KeyE' && started) { toggleInv(); return; }
+  if (e.code === 'KeyQ' && isLocked()) { throwItem(); return; }
   keys[e.code] = true;
   if (/^[1-9]$/.test(e.key)) selectSlot(+e.key - 1);
 });
@@ -497,12 +687,12 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { sendBlock() {}, sendPos() {}, sendChat() {}, online: false };
+const net = { sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
   const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`);
-  const { getDatabase, ref, set, push, query, limitToLast, onChildAdded, onChildChanged, onChildRemoved, onDisconnect } =
+  const { getDatabase, ref, set, push, remove, query, limitToLast, onChildAdded, onChildChanged, onChildRemoved, onDisconnect, runTransaction } =
     await import(`https://www.gstatic.com/firebasejs/${v}/firebase-database.js`);
   const db = getDatabase(initializeApp(firebaseConfig));
   const me = push(ref(db, 'players')).key;
@@ -512,6 +702,16 @@ async function startNetwork(name) {
   net.online = true;
   net.sendBlock = (x, y, z, t) => set(ref(db, `blocks/${x}_${y}_${z}`), t);
   net.sendChat = t => push(ref(db, 'chat'), { n: name, t });
+  net.sendDrop = d => push(ref(db, 'drops'), d).catch(() => addDropLocal(null, d)); // kural izin vermezse yerelde kalsın
+  net.removeDrop = k => remove(ref(db, 'drops/' + k));
+  net.claimDrop = k => runTransaction(ref(db, 'drops/' + k), cur => cur === null ? undefined : null)
+    .then(r => r.committed).catch(() => false);
+  onChildAdded(ref(db, 'drops'), s => {
+    const d = s.val();
+    if (Date.now() - d.t > 300000) { remove(s.ref); return; } // 5 dakikadan eski eşyaları temizle
+    addDropLocal(s.key, d);
+  });
+  onChildRemoved(ref(db, 'drops'), s => removeDropLocal(s.key));
   let last = 0;
   net.sendPos = () => {
     const now = performance.now(); if (now - last < 100) return; last = now;
@@ -569,7 +769,7 @@ document.addEventListener('pointerlockchange', () => {
   if (touch) return;
   const locked = isLocked();
   if (!locked) { mining = false; for (const k in keys) keys[k] = false; }
-  menu.style.display = locked || invOpen || chatOpen ? 'none' : 'flex';
+  menu.style.display = locked || invOpen || chatOpen || dead ? 'none' : 'flex';
 });
 
 const info = document.getElementById('info');
@@ -577,9 +777,11 @@ let prev = performance.now();
 function loop(now) {
   const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
   if (dirty) rebuild();
-  physics(dt);
+  if (!dead) physics(dt);
   updateMining(dt, aim());
   updateDrops(dt);
+  updateAnimals(dt);
+  updateStats(dt);
   fadeChat();
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · T: sohbet · E: envanter`;

@@ -31,6 +31,18 @@
   #chatlog.open{overflow-y:auto;pointer-events:auto}
   #chatlog.open div.old{opacity:1}
   #chatlog .sys{color:#ff6}
+  #stats{position:fixed;bottom:62px;left:50%;transform:translateX(-50%);display:flex;gap:16px;pointer-events:none}
+  #stats>span{display:flex;align-items:center;gap:4px;font-size:15px}
+  #stats i{display:block;width:150px;height:10px;background:#0007;border:1px solid #000}
+  #stats b{display:block;height:100%;transition:width .2s}
+  #stats .hp b{background:repeating-linear-gradient(90deg,#e22 0 13px,#900 13px 15px)}
+  #stats .fd b{background:repeating-linear-gradient(90deg,#c8822a 0 13px,#7a4a12 13px 15px)}
+  #itemname{bottom:84px!important}
+  #hurt{position:fixed;inset:0;background:#f00;opacity:0;pointer-events:none;transition:opacity .15s}
+  #dead{display:none;position:fixed;inset:0;background:#600a;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+  #dead button{font-size:20px;padding:10px 20px}
+  body.touch #stats{bottom:50px}
+  body.touch #stats i{width:110px}
   body{touch-action:none;-webkit-user-select:none;user-select:none}
   #joy,.tb{display:none}
   body.touch #joy{display:block;position:fixed;left:30px;bottom:30px;width:130px;height:130px;border-radius:50%;background:#fff3;border:2px solid #fff6}
@@ -40,6 +52,7 @@
   #bRun{right:125px;bottom:30px}
   #bInv{right:30px;top:20px}
   #bChat{right:105px;top:20px}
+  #bDrop{right:180px;top:20px}
   body.touch #bar{bottom:6px}
   body.touch #bar div{width:38px;height:38px}
   body.touch #chatlog{bottom:180px}
@@ -60,22 +73,26 @@
 <div id="inv"></div>
 <div id="chatlog"></div>
 <input id="chatin" maxlength="120" placeholder="Mesaj yaz, Enter ile gönder">
+<div id="stats"><span class="hp">❤<i><b></b></i></span><span class="fd">🍗<i><b></b></i></span></div>
+<div id="hurt"></div>
+<div id="dead"><h1>Öldün!</h1><button id="respawn">Yeniden doğ</button></div>
 <div id="joy"><div></div></div>
 <div class="tb" id="bJump">Zıpla</div>
 <div class="tb" id="bRun">Koş</div>
 <div class="tb" id="bInv">Çanta</div>
 <div class="tb" id="bChat">Sohbet</div>
+<div class="tb" id="bDrop">At</div>
 
 <div id="menu">
   <h1>BlokDünya</h1>
   <input id="name" placeholder="Oyuncu adı" maxlength="16">
   <button id="play">Oyna</button>
-  <p>WASD: yürü · Shift: koş · Boşluk: zıpla · Sol tık (basılı tut): kır · Sağ tık: koy · 1-9: hotbar · E: envanter / üretim · T: sohbet</p>
+  <p>WASD: yürü · Shift: koş · Boşluk: zıpla · Sol tık: vur / (basılı tut) kır · Sağ tık: koy / ye · 1-9: hotbar · E: envanter / üretim · Q: eşya at · T: sohbet</p>
   <p class="mob">Telefonda: sol joystick yürü · sağda kaydır bak · dokun koy · basılı tut kır</p>
 </div>
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
 </script>
-<script type="module" src="main.js?v=6"></script>
+<script type="module" src="main.js?v=8"></script>
 </body>
 </html>

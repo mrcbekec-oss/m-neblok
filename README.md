@@ -4,8 +4,8 @@ Tarayıcıda çalışan, Three.js ile yapılmış blok tabanlı bir sandbox oyun
 
 ## Kontroller
 - **WASD** yürü, **Shift** koş, **Boşluk** zıpla, **Fare** etrafa bak
-- **Sol tık (basılı tut)** blok kır, **Sağ tık** blok koy
-- **1-9** veya **tekerlek** hotbar, **E** envanter ve üretim, **T** sohbet
+- **Sol tık** hayvana vur, **basılı tut** blok kır · **Sağ tık** blok koy veya elindeki yiyeceği ye
+- **1-9** veya **tekerlek** hotbar, **E** envanter ve üretim, **T** sohbet, **Q** eşya at
 
 ## Telefonda
 - Sol alttaki joystick ile yürü, ekranın geri kalanında parmağını kaydırarak bak
@@ -29,7 +29,8 @@ npx serve .
   "rules": {
     "players": { ".read": true, "$id": { ".write": true } },
     "blocks": { ".read": true, "$b": { ".write": true, ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 13" } },
-    "chat": { ".read": true, "$m": { ".write": true, ".validate": "newData.child('t').isString() && newData.child('t').val().length <= 120" } }
+    "chat": { ".read": true, "$m": { ".write": true, ".validate": "newData.child('t').isString() && newData.child('t').val().length <= 120" } },
+    "drops": { ".read": true, "$d": { ".write": true } }
   }
 }
 ```
