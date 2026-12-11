@@ -873,7 +873,8 @@ function setHandItem(hand, id, scale = 0.35) {
   if (!ITEMS[id].block) { m.rotation.set(0, Math.PI / 2, -Math.PI / 4); m.position.set(0, 0.1, 0.15); }
   hand.add(m);
 }
-function makeAnimal(type, x, y, z) {
+let animalSeq = 0;
+function makeAnimal(type, x, y, z, name) {
   const A = ANIMALS[type], [w, h, l] = A.size;
   const g = new THREE.Group();
   const box = (sx, sy, sz, col, px, py, pz, parent = g) => {
@@ -896,9 +897,10 @@ function makeAnimal(type, x, y, z) {
   });
   const bar = makeHpBar(A.legH + h + 0.5, false); g.add(bar);
   g.position.set(x, y, z); scene.add(g);
-  const a = { type, g, legs, bar, maxHp: A.hp, hp: A.hp, yaw: Math.random() * 6.28, vy: 0, onGround: false, walk: 0, timer: 0, flee: 0, hurt: 0, phase: 0 };
+  const a = { type, name: name || ('h' + (++animalSeq) + Math.random().toString(36).slice(2, 6)), g, legs, bar, maxHp: A.hp, hp: A.hp, yaw: Math.random() * 6.28, vy: 0, onGround: false, walk: 0, timer: 0, flee: 0, hurt: 0, phase: 0 };
   g.traverse(o => o.userData.animal = a);
   animals.push(a);
+  return a;
 }
 function surfaceY(x, z) {
   for (let y = HEIGHT - 1; y >= 0; y--) { const t = getBlock(x, y, z); if (t) return t === 1 ? y + 1 : -1; }
@@ -914,13 +916,13 @@ function spawnAnimals() {
 }
 let spawnT = 0;
 function updateAnimals(dt) {
-  if ((spawnT -= dt) <= 0) { spawnT = 20; spawnAnimals(); }
   const host = isHost();
+  if (host && (spawnT -= dt) <= 0) { spawnT = 20; spawnAnimals(); }   // hayvanları sadece yönetici doğurur
   if (host && net.online) hostBots(dt);
   else if (host) hostBotsOffline();
   for (let i = animals.length - 1; i >= 0; i--) {
     const a = animals[i], p = a.g.position;
-    if (a.bot && !host) { followMob(a, dt); continue; }
+    if (!host) { followMob(a, dt); continue; }        // yönetici değilsek asker+hayvan gelen veriyi izler
     let speed = 1.1;
     if (a.bot) speed = botThink(a, dt);
     else {
@@ -985,9 +987,15 @@ function tryAttack() {
     else net.hitMob(a.name, dmg, player.yaw);         // askerleri yöneten oyuncuya bildir
     return true;
   }
+  a.hurt = 0.3;
+  if (isHost()) hitAnimal(a, dmg, player.yaw);
+  else net.hitMob(a.name, dmg, player.yaw);          // hayvanları da yönetici yürütür
+  return true;
+}
+function hitAnimal(a, dmg, yaw) {
   a.hp -= dmg; a.hurt = 0.3; a.vy = 4; a.bar.userData.set(a.hp, a.maxHp);
   a.flee = 4; a.timer = 0;
-  a.yaw = Math.atan2(a.g.position.x - player.pos.x, a.g.position.z - player.pos.z); // oyuncudan kaç
+  a.yaw = yaw;                                       // vuranın baktığı yöne kaç
   if (a.hp <= 0) {
     const [mn, mx] = ANIMALS[a.type].meat, p = a.g.position;
     for (let n = mn + Math.floor(Math.random() * (mx - mn + 1)); n > 0; n--) spawnDrop(104, p.x, p.y + 0.5, p.z);
@@ -1110,9 +1118,9 @@ function hostBots(dt) {
   if ((mobSendT += dt) < 0.1) return;
   mobSendT = 0;
   const st = {};
-  for (const a of animals) if (a.bot) {
+  for (const a of animals) {
     const p = a.g.position;
-    st[a.name] = { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +a.yaw.toFixed(2), hp: Math.max(0, Math.ceil(a.hp)), w: a.walk, s: a.swing > 0 ? 1 : 0 };
+    st[a.name] = { x: +p.x.toFixed(2), y: +p.y.toFixed(2), z: +p.z.toFixed(2), r: +a.yaw.toFixed(2), hp: Math.max(0, Math.ceil(a.hp)), w: a.walk, s: a.swing > 0 ? 1 : 0, ...(a.bot ? {} : { t: a.type }) };
   }
   net.sendMobs(st);
 }
@@ -1129,14 +1137,18 @@ function hostBotsOffline() {
 function applyMobs(data) {
   if (isHost()) return;
   data = data || {};
-  for (const a of animals.filter(b => b.bot)) if (!data[a.name]) {
+  for (const a of animals.slice()) if (!data[a.name]) {
     scene.remove(a.g); animals.splice(animals.indexOf(a), 1);
-    addChat('', `Asker ${a.name} yenildi!`, true);
+    if (a.bot) addChat('', `Asker ${a.name} yenildi!`, true);
   }
   for (const name in data) {
     const d = data[name];
-    let a = animals.find(b => b.bot && b.name === name);
-    if (!a) { a = makeBot(name); a.g.position.set(d.x, d.y, d.z); }
+    let a = animals.find(b => b.name === name);
+    if (!a) {
+      a = d.t ? (ANIMALS[d.t] ? makeAnimal(d.t, d.x, d.y, d.z, name) : null) : makeBot(name);
+      if (!a) continue;
+      a.g.position.set(d.x, d.y, d.z);
+    }
     a.net = d;
   }
 }
@@ -1152,8 +1164,8 @@ function followMob(a, dt) {
   a.g.rotation.y = a.yaw;
   a.phase += a.walk * dt * 7;
   a.legs.forEach((lg, j) => lg.rotation.x = a.walk ? Math.sin(a.phase + (j % 2 ? Math.PI : 0)) * 0.6 : 0);
-  a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
-  a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
+  if (a.arms) a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
+  if (a.arms) a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
   if (a.hurt > 0) { a.hurt -= dt; const c = a.hurt > 0 ? 0x990000 : 0; a.g.traverse(o => o.material?.emissive?.setHex(c)); }
 }
 function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }
@@ -1169,8 +1181,8 @@ function botThink(a, dt) {
   const p = a.g.position, me = player.pos;
   a.cool -= dt; a.aggro = Math.max(0, a.aggro - dt);
   if (a.swing > 0) a.swing -= dt;
-  a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
-  a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
+  if (a.arms) a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
+  if (a.arms) a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
   // 1) Saldırı: en yakın oyuncu 12 blok içindeyse ya da ona biri vurduysa peşine düşer
   let tgt = null, best = isNight ? 20 : 12;              // gece daha uzaktan fark ederler
   for (const t of botTargets()) {
@@ -1405,8 +1417,9 @@ async function startNetwork(name) {
   onChildAdded(ref(db, 'players/mobhit'), s => {
     if (!isHost()) return;
     const h = s.val(); remove(s.ref);
-    const a = h && animals.find(x => x.bot && x.name === h.b);
-    if (a) hitBot(a, +h.dmg || 1, +h.yaw || 0, h.from || null);
+    const a = h && animals.find(x => x.name === h.b);
+    if (a && a.bot) hitBot(a, +h.dmg || 1, +h.yaw || 0, h.from || null);
+    else if (a) hitAnimal(a, Math.max(1, Math.min(12, +h.dmg || 1)), +h.yaw || 0);
   });
   const myHits = ref(db, 'players/hit_' + me);
   onDisconnect(myHits).remove();
