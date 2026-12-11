@@ -1,13 +1,27 @@
-[debug] [2026-12-11T17:56:20.206Z] ----------------------------------------------------------------------
-[debug] [2026-12-11T17:56:20.208Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\slnbkc\AppData\Local\npm-cache\_npx\ba4f1959e38407b5\node_modules\firebase-tools\lib\bin\firebase.js login
-[debug] [2026-12-11T17:56:20.209Z] CLI Version:   15.39.0
-[debug] [2026-12-11T17:56:20.209Z] Platform:      win32
-[debug] [2026-12-11T17:56:20.209Z] Node Version:  v23.3.0
-[debug] [2026-12-11T17:56:20.209Z] Detected Agent: unknown
-[debug] [2026-12-11T17:56:20.209Z] Time:          Fri Dec 11 2026 20:56:20 GMT+0300 (GMT+03:00)
-[debug] [2026-12-11T17:56:20.209Z] ----------------------------------------------------------------------
+[debug] [2026-12-11T18:07:57.723Z] ----------------------------------------------------------------------
+[debug] [2026-12-11T18:07:57.725Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\slnbkc\AppData\Local\npm-cache\_npx\ba4f1959e38407b5\node_modules\firebase-tools\lib\bin\firebase.js login
+[debug] [2026-12-11T18:07:57.726Z] CLI Version:   15.39.0
+[debug] [2026-12-11T18:07:57.726Z] Platform:      win32
+[debug] [2026-12-11T18:07:57.726Z] Node Version:  v23.3.0
+[debug] [2026-12-11T18:07:57.726Z] Detected Agent: unknown
+[debug] [2026-12-11T18:07:57.726Z] Time:          Fri Dec 11 2026 21:07:57 GMT+0300 (GMT+03:00)
+[debug] [2026-12-11T18:07:57.726Z] ----------------------------------------------------------------------
 [debug] 
-[debug] [2026-12-11T17:56:20.217Z] >>> [apiv2][query] GET https://firebase-public.firebaseio.com/cli.json [none]
 [info] i  The Firebase CLI’s MCP server feature can optionally make use of Gemini in Firebase. Learn more about Gemini in Firebase and how it uses your data: https://firebase.google.com/docs/gemini-in-firebase#how-gemini-in-firebase-uses-your-data 
-[debug] [2026-12-11T17:56:20.801Z] <<< [apiv2][status] GET https://firebase-public.firebaseio.com/cli.json 200
-[debug] [2026-12-11T17:56:20.802Z] <<< [apiv2][body] GET https://firebase-public.firebaseio.com/cli.json {"cloudBuildErrorAfter":1594252800000,"cloudBuildWarnAfter":1590019200000,"defaultNode10After":1594252800000,"minVersion":"3.0.5","node8DeploysDisabledAfter":1613390400000,"node8RuntimeDisabledAfter":1615809600000,"node8WarnAfter":1600128000000}
+[info] 
+[info] i  Firebase optionally collects CLI and Emulator Suite usage and error reporting information to help improve our products. Data is collected in accordance with Google's privacy policy (https://policies.google.com/privacy) and is not used to identify you. 
+[info] 
+[info] Visit this URL on this device to log in:
+[info] https://accounts.google.com/o/oauth2/auth?client_id=563584335869-fgrhgmd47bqnekij5i8b5pr03ho849e6.apps.googleusercontent.com&scope=email%20openid%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloudplatformprojects.readonly%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Ffirebase%20https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fcloud-platform&response_type=code&state=743528864&redirect_uri=http%3A%2F%2Flocalhost%3A9005
+[info] 
+[info] Waiting for authentication...
+[debug] [2026-12-11T18:09:58.416Z] ----------------------------------------------------------------------
+[debug] [2026-12-11T18:09:58.418Z] Command:       C:\Program Files\nodejs\node.exe C:\Users\slnbkc\AppData\Local\npm-cache\_npx\ba4f1959e38407b5\node_modules\firebase-tools\lib\bin\firebase.js login
+[debug] [2026-12-11T18:09:58.418Z] CLI Version:   15.39.0
+[debug] [2026-12-11T18:09:58.419Z] Platform:      win32
+[debug] [2026-12-11T18:09:58.419Z] Node Version:  v23.3.0
+[debug] [2026-12-11T18:09:58.419Z] Detected Agent: unknown
+[debug] [2026-12-11T18:09:58.419Z] Time:          Fri Dec 11 2026 21:09:58 GMT+0300 (GMT+03:00)
+[debug] [2026-12-11T18:09:58.419Z] ----------------------------------------------------------------------
+[debug] 
+[info] i  The Firebase CLI’s MCP server feature can optionally make use of Gemini in Firebase. Learn more about Gemini in Firebase and how it uses your data: https://firebase.google.com/docs/gemini-in-firebase#how-gemini-in-firebase-uses-your-data 

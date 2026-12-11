@@ -298,6 +298,10 @@ function spawnPoint() {
   return new THREE.Vector3(c + 0.5, y + 1.01, c + 0.5);
 }
 const player = { pos: spawnPoint(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
+{ // son kaldığın yerden devam et
+  const sp = JSON.parse(localStorage.getItem('pos2') || 'null');
+  if (sp && sp.x > 0 && sp.z > 0 && sp.x < SIZE && sp.z < SIZE && sp.y > 0) { player.pos.set(sp.x, sp.y + 0.05, sp.z); player.yaw = sp.r || 0; }
+}
 const keys = {};
 const touch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 0 || location.search.includes('mobil');
 let touchPlay = false;
@@ -577,7 +581,14 @@ function updateStats(dt) {
     regenT += dt; if (regenT > 2) { regenT = 0; stats.hp = Math.min(20, stats.hp + 1); stats.food -= 0.5; }
   }
   if (stats.food <= 0) { starveT += dt; if (starveT > 4) { starveT = 0; damage(1); } } // açlık
-  if ((saveT += dt) > 2) { saveT = 0; localStorage.setItem('stats', JSON.stringify(stats)); }
+  if ((saveT += dt) > 2) {
+    saveT = 0;
+    localStorage.setItem('stats', JSON.stringify(stats));
+    const pos = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2) };
+    localStorage.setItem('pos2', JSON.stringify(pos));
+    localStorage.setItem('savedAt', Date.now());
+    net.saveProgress({ inv, hot, stats, pos, t: Date.now() });
+  }
   drawStats();
 }
 drawStats();
@@ -621,7 +632,7 @@ function surfaceY(x, z) {
 }
 function spawnAnimals() {
   const types = Object.keys(ANIMALS);
-  for (let tries = 0; animals.length < 24 && tries < 400; tries++) {
+  for (let tries = 0; animals.filter(a => !a.bot).length < 24 && tries < 400; tries++) {
     const x = 2 + Math.floor(Math.random() * (SIZE - 4)), z = 2 + Math.floor(Math.random() * (SIZE - 4));
     const y = surfaceY(x, z);
     if (y > 0) makeAnimal(types[Math.floor(Math.random() * types.length)], x + 0.5, y, z + 0.5);
@@ -632,9 +643,12 @@ function updateAnimals(dt) {
   if ((spawnT -= dt) <= 0) { spawnT = 20; spawnAnimals(); }
   for (let i = animals.length - 1; i >= 0; i--) {
     const a = animals[i], p = a.g.position;
-    if ((a.timer -= dt) <= 0 && a.flee <= 0) { a.timer = 2 + Math.random() * 4; a.walk = Math.random() < 0.6 ? 1 : 0; a.yaw = Math.random() * Math.PI * 2; }
     let speed = 1.1;
-    if (a.flee > 0) { a.flee -= dt; a.walk = 1; speed = 3.2; }
+    if (a.bot) speed = botThink(a, dt);
+    else {
+      if ((a.timer -= dt) <= 0 && a.flee <= 0) { a.timer = 2 + Math.random() * 4; a.walk = Math.random() < 0.6 ? 1 : 0; a.yaw = Math.random() * Math.PI * 2; }
+      if (a.flee > 0) { a.flee -= dt; a.walk = 1; speed = 3.2; }
+    }
     const step = a.walk * speed * dt;
     const nx = p.x + Math.sin(a.yaw) * step, nz = p.z + Math.cos(a.yaw) * step;
     const out = nx < 0.5 || nz < 0.5 || nx > SIZE - 0.5 || nz > SIZE - 0.5;
@@ -669,9 +683,15 @@ function tryAttack() {
   const now = performance.now(); if (now - lastHit < 350) return true; lastHit = now;
   const a = ah.object.userData.animal, tool = ITEMS[held()] || {};
   a.hp -= tool.toolKind === 'sword' ? 3 + tool.tier * 2 : tool.toolKind ? 2 : 1;
-  a.hurt = 0.3; a.flee = 4; a.timer = 0; a.vy = 4;
-  a.yaw = Math.atan2(a.g.position.x - player.pos.x, a.g.position.z - player.pos.z); // oyuncudan kaç
+  a.hurt = 0.3; a.vy = 4;
   stats.food = Math.max(0, stats.food - 0.1);
+  if (a.bot) {                       // asker geri çekilmez, sinirlenir
+    a.aggro = 20; a.g.position.x += Math.sin(player.yaw) * -0.6; a.g.position.z += Math.cos(player.yaw) * -0.6;
+    if (a.hp <= 0) killBot(a);
+    return true;
+  }
+  a.flee = 4; a.timer = 0;
+  a.yaw = Math.atan2(a.g.position.x - player.pos.x, a.g.position.z - player.pos.z); // oyuncudan kaç
   if (a.hp <= 0) {
     const [mn, mx] = ANIMALS[a.type].meat, p = a.g.position;
     for (let n = mn + Math.floor(Math.random() * (mx - mn + 1)); n > 0; n--) spawnDrop(104, p.x, p.y + 0.5, p.z);
@@ -679,6 +699,155 @@ function tryAttack() {
   }
   return true;
 }
+
+// ================= Bot askerler ve köyleri =================
+// Askerler haritanın bir köşesinde köy kurar (evler + kule), yaklaşanlara saldırır.
+// Köy planı sabit olduğu için her oyuncunun ekranındaki askerler aynı köyü kurar; bloklar online'a yazılır.
+const BOT_NAMES = ['Kaan', 'Efe', 'Arda', 'Mert', 'Ayaz'];
+const BASE = { x: Math.floor(SIZE * 0.75), z: Math.floor(SIZE * 0.75) };
+BASE.y = (() => {
+  let y = HEIGHT - 1;
+  while (y > 0) { const t = getBlock(BASE.x, y, BASE.z); if (t && t !== 4 && t !== 5) break; y--; }
+  return y + 1;
+})();
+const plan = [];
+{
+  const P = (dx, dy, dz, t) => plan.push([BASE.x + dx, BASE.y + dy, BASE.z + dz, t]);
+  for (let dy = 0; dy <= 7; dy++) for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) P(dx, dy, dz, 0); // alanı temizle
+  for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) P(dx, -1, dz, 3);                       // taş zemin
+  const house = (ox, oz) => {
+    for (let dy = 0; dy < 3; dy++) for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+      if (i > 0 && i < 4 && j > 0 && j < 4) continue;
+      if (j === 4 && i === 2 && dy < 2) continue;                                   // kapı
+      const win = dy === 1 && (i === 0 || i === 4) && j === 2;
+      P(ox + i, dy, oz + j, win ? 9 : (i === 0 || i === 4) && (j === 0 || j === 4) ? 4 : 7);
+    }
+    for (let i = -1; i < 6; i++) for (let j = -1; j < 6; j++) P(ox + i, 3, oz + j, 8);  // tuğla çatı
+    P(ox + 1, 0, oz + 1, 10);                                                       // içeride çalışma masası
+  };
+  house(-7, -7); house(2, -7); house(-7, 2);
+  for (let dy = 0; dy < 7; dy++) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++)  // gözetleme kulesi
+    if (dy < 6 || (i + j) % 2 === 0) P(3 + i, dy, 3 + j, 3);
+  P(4, 7, 4, 17);                                                                   // kulenin tepesinde altın
+  // Aynı yere düşen kayıtlarda sonuncusu geçerli; önce temizlik, sonra aşağıdan yukarı inşaat
+  const last = new Map();
+  for (const e of plan) last.set(e[0] + ',' + e[1] + ',' + e[2], e);
+  plan.length = 0;
+  plan.push(...[...last.values()].sort((a, b) => (a[3] ? 1 : 0) - (b[3] ? 1 : 0) || (a[3] ? a[1] - b[1] : 0)));
+}
+let planI = 0, repairT = 0;
+const taken = new Set();
+function nextTask() {
+  for (let i = planI; i < plan.length; i++) {
+    const [x, y, z, t] = plan[i];
+    if (getBlock(x, y, z) === t || getBlock(x, y, z) === 16) { if (i === planI) planI++; continue; }
+    if (!taken.has(i)) { taken.add(i); return i; }
+  }
+  return null;
+}
+function nameTag(text, color = '#fff') {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, 256, 64);
+  g.fillStyle = color; g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(String(text).slice(0, 16), 128, 32);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+  tag.scale.set(1.6, 0.4, 1); tag.position.y = 2.3;
+  return tag;
+}
+function makeBot(name) {
+  const g = new THREE.Group();
+  const box = (sx, sy, sz, col, px, py, pz, parent = g) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), new THREE.MeshLambertMaterial({ color: col }));
+    m.position.set(px, py, pz); parent.add(m); return m;
+  };
+  const pivot = (x, y) => { const p = new THREE.Group(); p.position.set(x, y, 0); g.add(p); return p; };
+  const legs = [pivot(-0.13, 0.75), pivot(0.13, 0.75)];
+  legs.forEach(l => box(0.24, 0.75, 0.26, 0x333355, 0, -0.375, 0, l));
+  box(0.55, 0.7, 0.3, 0xb02020, 0, 1.1, 0);                     // kırmızı tunik
+  const arms = [pivot(-0.38, 1.4), pivot(0.38, 1.4)];
+  arms.forEach(a => box(0.2, 0.65, 0.22, 0xe0b080, 0, -0.3, 0, a));
+  box(0.08, 0.08, 0.8, 0xdddddd, 0, -0.6, 0.35, arms[1]);        // kılıç
+  box(0.45, 0.45, 0.45, 0xe0b080, 0, 1.68, 0);                  // kafa
+  box(0.5, 0.18, 0.5, 0xbbbbbb, 0, 1.92, 0);                    // miğfer
+  for (const sx of [-1, 1]) box(0.07, 0.07, 0.02, 0x111111, sx * 0.1, 1.72, 0.23);
+  g.add(nameTag('⚔ ' + name, '#ff8080'));
+  const a = { bot: true, name, g, legs, arms, hp: 20, yaw: 0, vy: 0, onGround: false, walk: 0, timer: 0, hurt: 0, phase: 0,
+              aggro: 0, cool: 0, swing: 0, task: null, buildT: 0, stuckT: 0, last: new THREE.Vector3() };
+  g.position.set(BASE.x + 0.5 + (Math.random() - 0.5) * 6, BASE.y + 1, BASE.z + 0.5 + (Math.random() - 0.5) * 6);
+  scene.add(g); g.traverse(o => o.userData.animal = a);
+  animals.push(a);
+}
+function botsInit() { BOT_NAMES.forEach(makeBot); }
+function killBot(a) {
+  const p = a.g.position;
+  if (Math.random() < 0.6) spawnDrop(102, p.x, p.y + 0.5, p.z);
+  if (Math.random() < 0.5) spawnDrop(103, p.x, p.y + 0.5, p.z);
+  if (Math.random() < 0.08) spawnDrop(107, p.x, p.y + 0.5, p.z);
+  if (a.task !== null) taken.delete(a.task);
+  scene.remove(a.g); animals.splice(animals.indexOf(a), 1);
+  addChat('', `Asker ${a.name} yenildi! 45 saniye sonra geri dönecek.`, true);
+  setTimeout(() => makeBot(a.name), 45000);
+}
+function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }
+// Askerin bu kare ne yapacağına karar verir, yürüme hızını döner
+function botThink(a, dt) {
+  const p = a.g.position, me = player.pos;
+  const d = Math.hypot(me.x - p.x, me.z - p.z);
+  a.cool -= dt; a.aggro = Math.max(0, a.aggro - dt);
+  if (a.swing > 0) a.swing -= dt;
+  a.arms[1].rotation.x = a.swing > 0 ? -1.4 : -Math.sin(a.phase) * 0.5 * a.walk;
+  a.arms[0].rotation.x = Math.sin(a.phase) * 0.5 * a.walk;
+  // 1) Saldırı: yakındaysan ya da ona vurduysan peşine düşer
+  if (started && !dead && (d < 12 || a.aggro > 0) && Math.abs(me.y - p.y) < 6) {
+    if (!a.chasing) { a.chasing = true; addChat('', `⚔ Asker ${a.name} sana saldırıyor!`, true); }
+    a.yaw = Math.atan2(me.x - p.x, me.z - p.z);
+    a.walk = d > 1.2 ? 1 : 0;
+    if (d < 1.9 && a.cool <= 0) {
+      a.cool = 1; a.swing = 0.3;
+      damage(2);
+      player.vel.y = 5; player.pos.x += Math.sin(a.yaw) * 0.6; player.pos.z += Math.cos(a.yaw) * 0.6;
+      if (collides(player.pos)) { player.pos.x -= Math.sin(a.yaw) * 0.6; player.pos.z -= Math.cos(a.yaw) * 0.6; }
+    }
+    return 3.2;
+  }
+  a.chasing = false;
+  // 2) İnşaat: plandaki sıradaki bloğu koy / kaz
+  if ((repairT -= dt / animals.length) <= 0) { repairT = 15; planI = 0; }   // ara sıra bozulan yerleri onar
+  if (a.task === null) a.task = nextTask();
+  if (a.task !== null) {
+    const [x, y, z, t] = plan[a.task];
+    if (getBlock(x, y, z) === t) { taken.delete(a.task); a.task = null; return 0; }
+    const tx = x + 0.5, tz = z + 0.5, dd = Math.hypot(tx - p.x, tz - p.z);
+    a.yaw = Math.atan2(tx - p.x, tz - p.z);
+    if (dd < 3.5) {
+      a.walk = 0;
+      if ((a.buildT -= dt) <= 0) {
+        a.buildT = 0.45; a.swing = 0.25;
+        const inPlayer = t && Math.floor(me.x) === x && Math.floor(me.z) === z && (Math.floor(me.y) === y || Math.floor(me.y + 1) === y);
+        const inBot = t && Math.floor(p.x) === x && Math.floor(p.z) === z && Math.abs(Math.floor(p.y) - y) <= 1;
+        if (inBot) { p.y = topY(x, z) + 0.01; }
+        if (!inPlayer) setBlock(x, y, z, t);
+        taken.delete(a.task); a.task = null;
+      }
+      return 0;
+    }
+    a.walk = 1;
+    // Takıldıysa hedefin yanına ışınlan
+    if ((a.stuckT += dt) > 3) {
+      if (a.last.distanceTo(p) < 0.5) { const sx = x + 2, sz = z; p.set(sx + 0.5, topY(sx, sz) + 0.01, sz + 0.5); a.vy = 0; }
+      a.stuckT = 0; a.last.copy(p);
+    }
+    return 2.2;
+  }
+  // 3) İş yoksa köyde dolaş
+  if ((a.timer -= dt) <= 0) {
+    a.timer = 2 + Math.random() * 3; a.walk = Math.random() < 0.5 ? 1 : 0;
+    a.yaw = Math.hypot(BASE.x - p.x, BASE.z - p.z) > 8 ? Math.atan2(BASE.x - p.x, BASE.z - p.z) : Math.random() * 6.28;
+  }
+  return 1.3;
+}
+botsInit();
 
 // ================= Sohbet =================
 const chatLog = document.getElementById('chatlog');
@@ -787,14 +956,36 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
+const net = { saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
   const { initializeApp } = await import(`https://www.gstatic.com/firebasejs/${v}/firebase-app.js`);
-  const { getDatabase, ref, set, push, remove, query, limitToLast, onChildAdded, onChildChanged, onChildRemoved, onDisconnect, runTransaction } =
+  const { getDatabase, ref, set, get, push, remove, query, limitToLast, onChildAdded, onChildChanged, onChildRemoved, onDisconnect, runTransaction } =
     await import(`https://www.gstatic.com/firebasejs/${v}/firebase-database.js`);
   const db = getDatabase(initializeApp(firebaseConfig));
+
+  // Oyuncu kaydı: envanter, konum, can/açlık isme göre Firebase'de durur.
+  // Başka cihazdan aynı isimle girince kaldığın yerden devam edersin.
+  const saveRef = ref(db, 'players/save_' + name.toLowerCase().replace(/[.#$\[\]\/\s]/g, '_'));
+  try {
+    const s = (await get(saveRef)).val();
+    const localT = +localStorage.getItem('savedAt') || 0;
+    if (s && s.t > localT) {
+      for (const k in inv) delete inv[k];
+      Object.assign(inv, s.inv || {});
+      hot.splice(0, 9, ...((s.hot && s.hot.length === 9) ? s.hot : [0, 0, 0, 0, 0, 0, 0, 0, 0]));
+      if (s.stats) Object.assign(stats, s.stats);
+      if (s.pos) { player.pos.set(s.pos.x, s.pos.y + 0.05, s.pos.z); player.yaw = s.pos.r || 0; player.vel.set(0, 0, 0); }
+      save(); drawStats();
+      addChat('', 'Kayıtlı ilerlemen yüklendi.', true);
+    }
+  } catch (e) { console.warn('Kayıt okunamadı', e); }
+  let lastSave = 0;
+  net.saveProgress = d => {
+    if (Date.now() - lastSave < 5000) return; lastSave = Date.now();
+    set(saveRef, JSON.parse(JSON.stringify(d))).catch(() => {});
+  };
   const me = push(ref(db, 'players')).key;
   const meRef = ref(db, 'players/' + me);
   onDisconnect(meRef).remove();
@@ -824,7 +1015,7 @@ async function startNetwork(name) {
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
-    if (s.key === me) return;
+    if (s.key === me || s.key.startsWith('save_')) return;
     const d = s.val();
     let m = others[s.key];
     if (!m) {
