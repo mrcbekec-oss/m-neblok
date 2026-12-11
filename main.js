@@ -11,7 +11,31 @@ const BLOCKS = {
   4: { name: 'Odun', color: 0x6b4423 },
   5: { name: 'Yaprak', color: 0x2e8b3a },
   6: { name: 'Kum', color: 0xe3d18a },
+  7: { name: 'Tahta', color: 0xc19a6b },
+  8: { name: 'Tuğla', color: 0xa0432f },
+  9: { name: 'Cam', color: 0xbfe6f5, glass: true },
 };
+const NUM_BLOCKS = Object.keys(BLOCKS).length;
+
+// Piksel görünümlü doku üretici (her blok için 16x16 canvas)
+function makeTexture(t) {
+  const c = document.createElement('canvas'); c.width = c.height = 16;
+  const g = c.getContext('2d');
+  const base = new THREE.Color(BLOCKS[t].color);
+  for (let x = 0; x < 16; x++) for (let y = 0; y < 16; y++) {
+    let k = 0.85 + Math.random() * 0.3;
+    if (t == 7 && y % 4 === 0) k = 0.7;                                   // tahta çizgileri
+    if (t == 8 && (y % 4 === 0 || (x + (Math.floor(y / 4) % 2) * 4) % 8 === 0)) k = 1.5; // tuğla harcı
+    if (t == 4 && x % 5 === 0) k = 0.7;                                   // odun lifleri
+    if (t == 9) k = (x === 0 || y === 0 || x === 15 || y === 15) ? 0.8 : 1;
+    const col = base.clone().multiplyScalar(k);
+    g.fillStyle = '#' + col.getHexString(); g.fillRect(x, y, 1, 1);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 // ---------- Sahne ----------
 const scene = new THREE.Scene();
@@ -59,12 +83,15 @@ const geo = new THREE.BoxGeometry(1, 1, 1);
 const meshes = {};
 const MAX = SIZE * SIZE * HEIGHT;
 for (const t in BLOCKS) {
-  const m = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: BLOCKS[t].color }), MAX);
+  const glass = BLOCKS[t].glass;
+  const material = new THREE.MeshLambertMaterial({ map: makeTexture(t), transparent: !!glass, opacity: glass ? 0.45 : 1, depthWrite: !glass });
+  const m = new THREE.InstancedMesh(geo, material, MAX);
   m.userData.type = +t; scene.add(m); meshes[t] = m;
 }
+const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && !BLOCKS[t].glass; };
 const exposed = (x, y, z) =>
-  !getBlock(x + 1, y, z) || !getBlock(x - 1, y, z) || !getBlock(x, y + 1, z) ||
-  !getBlock(x, y - 1, z) || !getBlock(x, y, z + 1) || !getBlock(x, y, z - 1);
+  !opaque(x + 1, y, z) || !opaque(x - 1, y, z) || !opaque(x, y + 1, z) ||
+  !opaque(x, y - 1, z) || !opaque(x, y, z + 1) || !opaque(x, y, z - 1);
 
 let dirty = true;
 const instanceIndex = {}; // tip -> [[x,y,z], ...]
@@ -93,7 +120,7 @@ function setBlock(x, y, z, t, fromNet = false) {
 // ---------- Oyuncu ----------
 const player = { pos: new THREE.Vector3(SIZE / 2, 20, SIZE / 2), vel: new THREE.Vector3(), yaw: 0, pitch: 0, onGround: false };
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; if (e.key >= '1' && e.key <= '6') selectBlock(+e.key); });
+addEventListener('keydown', e => { keys[e.code] = true; if (e.key >= '1' && e.key <= String(NUM_BLOCKS)) selectBlock(+e.key); });
 addEventListener('keyup', e => keys[e.code] = false);
 addEventListener('mousemove', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
@@ -109,7 +136,7 @@ function collides(p) {
   return false;
 }
 function physics(dt) {
-  const speed = 5, f = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw)), r = new THREE.Vector3(-f.z, 0, f.x);
+  const speed = keys.ShiftLeft ? 8 : 5, f = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw)), r = new THREE.Vector3(-f.z, 0, f.x);
   const move = new THREE.Vector3();
   if (keys.KeyW) move.add(f); if (keys.KeyS) move.sub(f);
   if (keys.KeyD) move.add(r); if (keys.KeyA) move.sub(r);
@@ -140,14 +167,24 @@ for (const t in BLOCKS) {
 }
 function selectBlock(t) { selected = t; [...bar.children].forEach((d, i) => d.classList.toggle('sel', i + 1 === t)); }
 selectBlock(1);
-addEventListener('wheel', e => selectBlock(((selected - 1 + (e.deltaY > 0 ? 1 : 5)) % 6) + 1));
+addEventListener('wheel', e => selectBlock(((selected - 1 + (e.deltaY > 0 ? 1 : NUM_BLOCKS - 1)) % NUM_BLOCKS) + 1));
 
 const ray = new THREE.Raycaster(); ray.far = 6;
+const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01)), new THREE.LineBasicMaterial({ color: 0x000000 }));
+outline.visible = false; scene.add(outline);
+function aim() {
+  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+  const hit = ray.intersectObjects(Object.values(meshes))[0];
+  if (hit) {
+    const [x, y, z] = instanceIndex[hit.object.userData.type][hit.instanceId];
+    outline.position.set(x + 0.5, y + 0.5, z + 0.5); outline.visible = true;
+  } else outline.visible = false;
+  return hit;
+}
 addEventListener('contextmenu', e => e.preventDefault());
 addEventListener('mousedown', e => {
   if (document.pointerLockElement !== renderer.domElement) return;
-  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hit = ray.intersectObjects(Object.values(meshes))[0];
+  const hit = aim();
   if (!hit) return;
   const [x, y, z] = instanceIndex[hit.object.userData.type][hit.instanceId];
   if (e.button === 0) setBlock(x, y, z, 0);
@@ -195,6 +232,13 @@ async function startNetwork(name) {
       body.position.y = 0.9; m.add(body);
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshLambertMaterial({ color: 0xf1c27d }));
       head.position.y = 2.05; m.add(head);
+      const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+      const g = c.getContext('2d');
+      g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(0, 0, 256, 64);
+      g.fillStyle = '#fff'; g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(String(d.n || '?').slice(0, 16), 128, 32);
+      const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), depthTest: false }));
+      tag.scale.set(1.6, 0.4, 1); tag.position.y = 2.7; m.add(tag);
       scene.add(m); others[s.key] = m;
     }
     m.position.set(d.x, d.y, d.z); m.rotation.y = d.r; m.userData.name = d.n;
@@ -225,6 +269,7 @@ function loop(now) {
   const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
   if (dirty) rebuild();
   physics(dt);
+  aim();
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · ${BLOCKS[selected].name}`;
   renderer.render(scene, camera);
