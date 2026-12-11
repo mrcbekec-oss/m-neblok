@@ -36,13 +36,15 @@
   #stats i{display:block;width:150px;height:10px;background:#0007;border:1px solid #000}
   #stats b{display:block;height:100%;transition:width .2s}
   #stats .hp b{background:repeating-linear-gradient(90deg,#e22 0 13px,#900 13px 15px)}
+  #stats .ar b{background:repeating-linear-gradient(90deg,#9ab 0 13px,#567 13px 15px)}
+  #stats i{width:110px!important}
   #stats .fd b{background:repeating-linear-gradient(90deg,#c8822a 0 13px,#7a4a12 13px 15px)}
   #itemname{bottom:84px!important}
   #hurt{position:fixed;inset:0;background:#f00;opacity:0;pointer-events:none;transition:opacity .15s}
   #dead{display:none;position:fixed;inset:0;background:#600a;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:12px}
   #dead button{font-size:20px;padding:10px 20px}
   body.touch #stats{bottom:50px}
-  body.touch #stats i{width:110px}
+  body.touch #stats i{width:70px!important}
   body{touch-action:none;-webkit-user-select:none;user-select:none}
   #joy,.tb{display:none}
   body.touch #joy{display:block;position:fixed;left:30px;bottom:30px;width:130px;height:130px;border-radius:50%;background:#fff3;border:2px solid #fff6}
@@ -73,7 +75,7 @@
 <div id="inv"></div>
 <div id="chatlog"></div>
 <input id="chatin" maxlength="120" placeholder="Mesaj yaz, Enter ile gönder">
-<div id="stats"><span class="hp">❤<i><b></b></i></span><span class="fd">🍗<i><b></b></i></span></div>
+<div id="stats"><span class="hp">❤<i><b></b></i></span><span class="fd">🍗<i><b></b></i></span><span class="ar">🛡<i><b></b></i></span></div>
 <div id="hurt"></div>
 <div id="dead"><h1>Öldün!</h1><button id="respawn">Yeniden doğ</button></div>
 <div id="joy"><div></div></div>
@@ -93,6 +95,6 @@
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
 </script>
-<script type="module" src="main.js?v=14"></script>
+<script type="module" src="main.js?v=15"></script>
 </body>
 </html>
