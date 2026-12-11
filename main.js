@@ -1,9 +1,11 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { firebaseConfig } from './firebase-config.js';
 
 // ================= Ayarlar & eşyalar =================
-const SIZE = 64;
-const HEIGHT = 32;
+const SIZE = 128;   // dünya genişliği (x,z)
+const HEIGHT = 64;
+const CH = 16;      // chunk boyu: dünya 16×16 sütunlar halinde çizilir
+const SEED = 20261211; // herkes aynı dünyayı görsün diye sabit
 
 // block: yerleştirilebilir mi · h: elle kırma süresi (sn) · tool: doğru alet
 // need: düşmesi için gereken kazma seviyesi (1 tahta, 2 taş, 3 demir)
@@ -22,6 +24,11 @@ const ITEMS = {
   11: { name: 'Kömür Cevheri', color: 0x888888, speck: 0x1a1a1a, block: true, h: 2.5, tool: 'pick', need: 1, drop: () => 101 },
   12: { name: 'Demir Cevheri', color: 0x888888, speck: 0xd9a066, block: true, h: 3, tool: 'pick', need: 2 },
   13: { name: 'Fırın', color: 0x6e6e6e, block: true, h: 2.5, tool: 'pick', need: 1 },
+  14: { name: 'Altın Cevheri', color: 0x888888, speck: 0xf5d442, block: true, h: 3, tool: 'pick', need: 3 },
+  15: { name: 'Elmas Cevheri', color: 0x888888, speck: 0x5ee8e0, block: true, h: 3.5, tool: 'pick', need: 3, drop: () => 107 },
+  16: { name: 'Ana Kaya', color: 0x333333, block: true, h: Infinity, tool: 'pick', need: 99 },
+  17: { name: 'Altın Blok', color: 0xf5d442, block: true, h: 3, tool: 'pick', need: 2 },
+  18: { name: 'Elmas Blok', color: 0x5ee8e0, block: true, h: 3.5, tool: 'pick', need: 3 },
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
@@ -29,11 +36,13 @@ const ITEMS = {
   103: { name: 'Elma', color: 0xd8282a, food: 4 },
   104: { name: 'Çiğ Et', color: 0xe8848a, food: 2 },
   105: { name: 'Pişmiş Et', color: 0x9a5a2e, food: 8 },
+  106: { name: 'Altın Külçe', color: 0xf5d442 },
+  107: { name: 'Elmas', color: 0x5ee8e0 },
 };
 const BLOCK_IDS = Object.keys(ITEMS).map(Number).filter(i => ITEMS[i].block);
 
 // Aletler: 3 seviye × 4 tür, otomatik üretilir
-const TIERS = [['Tahta', 1, 0xc19a6b, 7], ['Taş', 2, 0x8a8a8a, 3], ['Demir', 3, 0xe8e8e8, 102]];
+const TIERS = [['Tahta', 1, 0xc19a6b, 7], ['Taş', 2, 0x8a8a8a, 3], ['Demir', 3, 0xe8e8e8, 102], ['Elmas', 4, 0x5ee8e0, 107]];
 const KINDS = [['Kazma', 'pick', 3], ['Balta', 'axe', 3], ['Kürek', 'shovel', 1], ['Kılıç', 'sword', 2]];
 const RECIPES = [
   { in: { 4: 1 }, out: [7, 4] },
@@ -53,6 +62,9 @@ RECIPES.push(
   { in: { 2: 2, 101: 1 }, out: [8, 2], st: 'furnace' },
   { in: { 4: 2 }, out: [101, 1], st: 'furnace' },
   { in: { 104: 2, 101: 1 }, out: [105, 2], st: 'furnace' },
+  { in: { 14: 1, 101: 1 }, out: [106, 1], st: 'furnace' },
+  { in: { 106: 9 }, out: [17, 1], st: 'table' },
+  { in: { 107: 9 }, out: [18, 1], st: 'table' },
 );
 
 // ================= Doku / ikon çizimi =================
@@ -114,8 +126,8 @@ function itemTexture(id) {
 // ================= Sahne =================
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.Fog(0x87ceeb, 30, 90);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 200);
+scene.fog = new THREE.Fog(0x87ceeb, 40, 110);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 160);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
@@ -128,69 +140,160 @@ addEventListener('resize', () => {
 });
 
 // ================= Dünya =================
-const world = new Map();
+// Bloklar düz bir dizide: 128×128×64 ≈ 1 milyon bayt
+const world = new Uint8Array(SIZE * SIZE * HEIGHT);
 const key = (x, y, z) => `${x},${y},${z}`;
-const getBlock = (x, y, z) => world.get(key(x, y, z)) || 0;
-const noise = (x, z) => Math.sin(x * 0.1) * 3 + Math.cos(z * 0.13) * 3 + Math.sin((x + z) * 0.05) * 4;
-const rand = (x, y, z) => { const s = Math.sin(x * 12.9898 + y * 4.1414 + z * 78.233) * 43758.5453; return s - Math.floor(s); };
+const inside = (x, y, z) => x >= 0 && z >= 0 && y >= 0 && x < SIZE && z < SIZE && y < HEIGHT;
+const idx = (x, y, z) => (y * SIZE + z) * SIZE + x;
+const getBlock = (x, y, z) => inside(x, y, z) ? world[idx(x, y, z)] : 0;
+const putBlock = (x, y, z, t) => { if (inside(x, y, z)) world[idx(x, y, z)] = t; };
 
-for (let x = 0; x < SIZE; x++) for (let z = 0; z < SIZE; z++) {
-  const h = Math.floor(8 + noise(x, z));
-  for (let y = 0; y <= h; y++) {
-    let t = y === h ? (h < 5 ? 6 : 1) : y > h - 3 ? 2 : 3;
-    if (t === 3) { const r = rand(x, y, z); if (r < 0.04) t = 11; else if (r < 0.06 && y < 6) t = 12; }
-    world.set(key(x, y, z), t);
+// Tohumlu "value noise": aynı SEED = aynı dünya
+function hash(x, y, z) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 1440662683) ^ SEED;
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+const smooth = t => t * t * (3 - 2 * t);
+function noise3(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const u = smooth(x - xi), v = smooth(y - yi), w = smooth(z - zi);
+  const L = (a, b, t) => a + (b - a) * t;
+  const c = (dx, dy, dz) => hash(xi + dx, yi + dy, zi + dz);
+  return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v),
+           L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), w);
+}
+const noise2 = (x, z) => noise3(x, 0.5, z);
+const rand = (x, y, z) => hash(x * 7 + 3, y * 13 + 5, z * 11 + 7);
+
+function generate() {
+  const heights = new Int16Array(SIZE * SIZE);
+  for (let x = 0; x < SIZE; x++) for (let z = 0; z < SIZE; z++) {
+    // Tepeler + dağlar
+    const f = noise2(x / 40, z / 40) + noise2(x / 18, z / 18) * 0.5 + noise2(x / 8, z / 8) * 0.2;
+    const m = noise2(x / 70 + 50, z / 70 + 50);
+    let h = 26 + Math.floor((f - 0.85) * 20) + (m > 0.6 ? Math.floor((m - 0.6) * 60) : 0);
+    h = Math.max(8, Math.min(HEIGHT - 10, h));
+    heights[x * SIZE + z] = h;
+    for (let y = 0; y <= h; y++) {
+      let t;
+      if (y === 0 || (y === 1 && rand(x, y, z) < 0.5)) t = 16;            // ana kaya
+      else if (y === h) t = h <= 22 ? 6 : h > 40 ? 3 : 1;                 // alçak yer kum, dağ tepesi taş
+      else if (y > h - 4) t = h <= 22 ? 6 : 2;
+      else {
+        t = 3;
+        // Maden damarları: derine indikçe nadir madenler
+        if (y < 10 && noise3(x / 2.5 + 300, y / 2.5, z / 2.5) > 0.86) t = 15;
+        else if (y < 18 && noise3(x / 2.5 + 200, y / 2.5, z / 2.5) > 0.84) t = 14;
+        else if (y < 36 && noise3(x / 3 + 100, y / 3, z / 3) > 0.8) t = 12;
+        else if (noise3(x / 3, y / 3 + 50, z / 3) > 0.76) t = 11;
+      }
+      // Mağaralar: iki gürültünün kesiştiği "solucan" tüneller + derinde büyük oyuklar
+      if (t !== 16 && y > 1) {
+        const a = noise3(x / 14, y / 10, z / 14), b = noise3(x / 14 + 500, y / 10, z / 14);
+        const tunnel = Math.abs(a - 0.5) < 0.045 && Math.abs(b - 0.5) < 0.045;
+        const cavern = y < 22 && noise3(x / 22 + 900, y / 14, z / 22) > 0.74;
+        if (tunnel || cavern) t = 0;
+      }
+      if (t) world[idx(x, y, z)] = t;
+    }
   }
-  if (h >= 6 && rand(x, 0, z) > 0.985 && x > 2 && z > 2 && x < SIZE - 3 && z < SIZE - 3) {
-    for (let t = 1; t <= 4; t++) world.set(key(x, h + t, z), 4);
-    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = 3; dy <= 5; dy++)
-      if (Math.abs(dx) + Math.abs(dz) + (dy - 3) < 4 && !getBlock(x + dx, h + dy, z + dz))
-        world.set(key(x + dx, h + dy, z + dz), 5);
+  // Ağaçlar
+  for (let x = 3; x < SIZE - 3; x++) for (let z = 3; z < SIZE - 3; z++) {
+    const h = heights[x * SIZE + z];
+    if (getBlock(x, h, z) !== 1 || rand(x, 0, z) < 0.982) continue;
+    const th = 4 + Math.floor(rand(x, 1, z) * 3);
+    for (let t = 1; t <= th; t++) putBlock(x, h + t, z, 4);
+    for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = th - 1; dy <= th + 1; dy++)
+      if (Math.abs(dx) + Math.abs(dz) + (dy - th + 1) < 4 && !getBlock(x + dx, h + dy, z + dz)) putBlock(x + dx, h + dy, z + dz, 5);
   }
 }
+generate();
 
+// ---------- Chunk çizimi: her 16×16 sütun kendi mesh'lerine sahip, sadece değişen chunk yeniden çizilir
 const geo = new THREE.BoxGeometry(1, 1, 1);
-const meshes = {};
-const MAX = SIZE * SIZE * HEIGHT;
+const materials = {};
 for (const t of BLOCK_IDS) {
   const glass = ITEMS[t].glass;
-  const material = new THREE.MeshLambertMaterial({ map: itemTexture(t), transparent: !!glass, opacity: glass ? 0.45 : 1, depthWrite: !glass });
-  const m = new THREE.InstancedMesh(geo, material, MAX);
-  m.userData.type = t; scene.add(m); meshes[t] = m;
+  materials[t] = new THREE.MeshLambertMaterial({ map: itemTexture(t), transparent: !!glass, opacity: glass ? 0.45 : 1, depthWrite: !glass });
 }
 const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && !ITEMS[t].glass; };
 const exposed = (x, y, z) =>
   !opaque(x + 1, y, z) || !opaque(x - 1, y, z) || !opaque(x, y + 1, z) ||
-  !opaque(x, y - 1, z) || !opaque(x, y, z + 1) || !opaque(x, y, z - 1);
+  (y > 0 && !opaque(x, y - 1, z)) || !opaque(x, y, z + 1) || !opaque(x, y, z - 1);
 
-let dirty = true;
-const instanceIndex = {};
+const NC = SIZE / CH;
+const chunks = [];                 // chunks[cx*NC+cz] = [mesh, ...]
+const dirtyChunks = new Set();
+for (let i = 0; i < NC * NC; i++) { chunks.push([]); dirtyChunks.add(i); }
 const mat4 = new THREE.Matrix4();
-function rebuild() {
-  const counts = {};
-  for (const t in meshes) { counts[t] = 0; instanceIndex[t] = []; }
-  for (const [k, t] of world) {
-    if (!meshes[t]) continue;
-    const [x, y, z] = k.split(',').map(Number);
-    if (!exposed(x, y, z)) continue;
-    mat4.makeTranslation(x + 0.5, y + 0.5, z + 0.5);
-    meshes[t].setMatrixAt(counts[t], mat4);
-    instanceIndex[t][counts[t]++] = [x, y, z];
+function buildChunk(ci) {
+  for (const m of chunks[ci]) { scene.remove(m); m.dispose(); }
+  const cx = Math.floor(ci / NC) * CH, cz = (ci % NC) * CH;
+  const lists = {};
+  for (let y = 0; y < HEIGHT; y++) for (let z = cz; z < cz + CH; z++) for (let x = cx; x < cx + CH; x++) {
+    const t = world[idx(x, y, z)];
+    if (!t || !exposed(x, y, z)) continue;
+    (lists[t] || (lists[t] = [])).push(x, y, z);
   }
-  for (const t in meshes) { meshes[t].count = counts[t]; meshes[t].instanceMatrix.needsUpdate = true; meshes[t].computeBoundingSphere(); }
-  dirty = false;
+  chunks[ci] = [];
+  for (const t in lists) {
+    const L = lists[t], n = L.length / 3;
+    const m = new THREE.InstancedMesh(geo, materials[t], n);
+    for (let i = 0; i < n; i++) { mat4.makeTranslation(L[i * 3] + 0.5, L[i * 3 + 1] + 0.5, L[i * 3 + 2] + 0.5); m.setMatrixAt(i, mat4); }
+    m.computeBoundingSphere();
+    scene.add(m); chunks[ci].push(m);
+  }
+}
+const chunkOf = (x, z) => Math.floor(x / CH) * NC + Math.floor(z / CH);
+function markDirty(x, z) {
+  for (const [dx, dz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx, nz = z + dz;
+    if (nx >= 0 && nz >= 0 && nx < SIZE && nz < SIZE) dirtyChunks.add(chunkOf(nx, nz));
+  }
+}
+// Kare başına en fazla birkaç chunk çiz (takılmasın); yakındakiler önce
+function rebuildSome(limit) {
+  if (!dirtyChunks.size) return;
+  const pcx = Math.floor(camera.position.x / CH), pcz = Math.floor(camera.position.z / CH);
+  const list = [...dirtyChunks].sort((a, b) =>
+    Math.hypot(Math.floor(a / NC) - pcx, a % NC - pcz) - Math.hypot(Math.floor(b / NC) - pcx, b % NC - pcz));
+  for (const ci of list.slice(0, limit)) { dirtyChunks.delete(ci); buildChunk(ci); }
 }
 function setBlock(x, y, z, t, fromNet = false) {
-  if (y < 0 || y >= HEIGHT) return;
-  if (t) world.set(key(x, y, z), t); else world.delete(key(x, y, z));
-  dirty = true;
+  if (!inside(x, y, z)) return;
+  world[idx(x, y, z)] = t;
+  markDirty(x, z);
   if (!fromNet) net.sendBlock(x, y, z, t);
+}
+
+// Voxel ışın takibi (DDA): nişangahın baktığı ilk blok + hangi yüzüne bakıldığı
+function voxelRay(origin, dir, maxDist) {
+  let x = Math.floor(origin.x), y = Math.floor(origin.y), z = Math.floor(origin.z);
+  const sx = Math.sign(dir.x), sy = Math.sign(dir.y), sz = Math.sign(dir.z);
+  const tdx = Math.abs(1 / dir.x), tdy = Math.abs(1 / dir.y), tdz = Math.abs(1 / dir.z);
+  let tx = (sx > 0 ? x + 1 - origin.x : origin.x - x) * tdx;
+  let ty = (sy > 0 ? y + 1 - origin.y : origin.y - y) * tdy;
+  let tz = (sz > 0 ? z + 1 - origin.z : origin.z - z) * tdz;
+  let n = [0, 0, 0], dist = 0;
+  while (dist <= maxDist) {
+    const t = getBlock(x, y, z);
+    if (t) return { x, y, z, t, normal: n, distance: dist };
+    if (tx < ty && tx < tz) { x += sx; dist = tx; tx += tdx; n = [-sx, 0, 0]; }
+    else if (ty < tz) { y += sy; dist = ty; ty += tdy; n = [0, -sy, 0]; }
+    else { z += sz; dist = tz; tz += tdz; n = [0, 0, -sz]; }
+  }
+  return null;
 }
 
 // ================= Oyuncu =================
 // Doğma noktası: haritanın ortasında en üstteki bloğun üstü (düşme hasarı almamak için)
 function spawnPoint() {
   const c = Math.floor(SIZE / 2);
+  for (let r = 0; r < 40; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+    const y = surfaceY(c + dx, c + dz);        // açıkta bir çimen bul (ağaç tepesi değil)
+    if (y > 0) return new THREE.Vector3(c + dx + 0.5, y + 0.01, c + dz + 0.5);
+  }
   let y = HEIGHT - 1; while (y > 0 && !getBlock(c, y, c)) y--;
   return new THREE.Vector3(c + 0.5, y + 1.01, c + 0.5);
 }
@@ -373,13 +476,12 @@ function updateDrops(dt) {
 const ray = new THREE.Raycaster(); ray.far = 6;
 const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01)), new THREE.LineBasicMaterial({ color: 0x000000 }));
 outline.visible = false; scene.add(outline);
+const camDir = new THREE.Vector3();
 function aim() {
-  ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hit = ray.intersectObjects(Object.values(meshes))[0];
-  if (hit) {
-    const [x, y, z] = instanceIndex[hit.object.userData.type][hit.instanceId];
-    outline.position.set(x + 0.5, y + 0.5, z + 0.5); outline.visible = true;
-  } else outline.visible = false;
+  camera.getWorldDirection(camDir);
+  const hit = voxelRay(camera.position, camDir, 6);
+  if (hit) { outline.position.set(hit.x + 0.5, hit.y + 0.5, hit.z + 0.5); outline.visible = true; }
+  else outline.visible = false;
   return hit;
 }
 // Kırma süresi ve düşüp düşmeyeceği
@@ -411,18 +513,16 @@ function place() {
   const id = held();
   if (!id || !ITEMS[id].block) return;
   const hit = aim(); if (!hit) return;
-  const [x, y, z] = instanceIndex[hit.object.userData.type][hit.instanceId];
-  const n = hit.face.normal, nx = x + n.x, ny = y + n.y, nz = z + n.z;
+  const nx = hit.x + hit.normal[0], ny = hit.y + hit.normal[1], nz = hit.z + hit.normal[2];
   const p = player.pos;
-  const inside = Math.floor(p.x) === nx && Math.floor(p.z) === nz && (Math.floor(p.y) === ny || Math.floor(p.y + 1) === ny);
-  if (!inside && !getBlock(nx, ny, nz)) { setBlock(nx, ny, nz, id); inv[id]--; save(); }
+  const inPlayer = Math.floor(p.x) === nx && Math.floor(p.z) === nz && (Math.floor(p.y) === ny || Math.floor(p.y + 1) === ny);
+  if (!inPlayer && ny < HEIGHT && !getBlock(nx, ny, nz)) { setBlock(nx, ny, nz, id); inv[id]--; save(); }
 }
 addEventListener('mouseup', e => { if (e.button === 0) mining = false; });
 
 function updateMining(dt, hit) {
   if (!mining || !hit) { mineKey = ''; mineTime = 0; prog.style.display = 'none'; return; }
-  const t = hit.object.userData.type;
-  const [x, y, z] = instanceIndex[t][hit.instanceId];
+  const { t, x, y, z } = hit;
   const k = key(x, y, z);
   if (k !== mineKey) { mineKey = k; mineTime = 0; }
   mineTime += dt;
@@ -521,7 +621,7 @@ function surfaceY(x, z) {
 }
 function spawnAnimals() {
   const types = Object.keys(ANIMALS);
-  for (let tries = 0; animals.length < 10 && tries < 200; tries++) {
+  for (let tries = 0; animals.length < 24 && tries < 400; tries++) {
     const x = 2 + Math.floor(Math.random() * (SIZE - 4)), z = 2 + Math.floor(Math.random() * (SIZE - 4));
     const y = surfaceY(x, z);
     if (y > 0) makeAnimal(types[Math.floor(Math.random() * types.length)], x + 0.5, y, z + 0.5);
@@ -700,7 +800,7 @@ async function startNetwork(name) {
   onDisconnect(meRef).remove();
 
   net.online = true;
-  net.sendBlock = (x, y, z, t) => set(ref(db, `blocks/${x}_${y}_${z}`), t);
+  net.sendBlock = (x, y, z, t) => set(ref(db, `w2/${x}_${y}_${z}`), t);
   net.sendChat = t => push(ref(db, 'chat'), { n: name, t });
   net.sendDrop = d => push(ref(db, 'drops'), d).catch(() => addDropLocal(null, d)); // kural izin vermezse yerelde kalsın
   net.removeDrop = k => remove(ref(db, 'drops/' + k));
@@ -719,8 +819,8 @@ async function startNetwork(name) {
   };
 
   const applyBlock = s => { const [x, y, z] = s.key.split('_').map(Number); setBlock(x, y, z, s.val(), true); };
-  onChildAdded(ref(db, 'blocks'), applyBlock);
-  onChildChanged(ref(db, 'blocks'), applyBlock);
+  onChildAdded(ref(db, 'w2'), applyBlock);
+  onChildChanged(ref(db, 'w2'), applyBlock);
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
@@ -773,10 +873,10 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 const info = document.getElementById('info');
-let prev = performance.now();
+let prev = performance.now(), firstFrame = true;
 function loop(now) {
   const dt = Math.min((now - prev) / 1000, 0.05); prev = now;
-  if (dirty) rebuild();
+  rebuildSome(firstFrame ? 999 : 3); firstFrame = false;
   if (!dead) physics(dt);
   updateMining(dt, aim());
   updateDrops(dt);

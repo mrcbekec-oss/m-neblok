@@ -28,7 +28,7 @@ npx serve .
 {
   "rules": {
     "players": { ".read": true, "$id": { ".write": true } },
-    "blocks": { ".read": true, "$b": { ".write": true, ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 13" } },
+    "w2": { ".read": true, "$b": { ".write": true, ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 18" } },
     "chat": { ".read": true, "$m": { ".write": true, ".validate": "newData.child('t').isString() && newData.child('t').val().length <= 120" } },
     "drops": { ".read": true, "$d": { ".write": true } }
   }
