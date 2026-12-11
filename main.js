@@ -43,6 +43,7 @@ const ITEMS = {
   // Kapı: ince panel; 30 kapalı (içinden geçilmez), 31 açık (geçilir). Envanterde sadece 30 olur.
   30: { name: 'Kapı', color: 0xa07850, block: true, thin: true, h: 2, tool: 'axe' },
   31: { name: 'Kapı', color: 0xa07850, block: true, thin: true, pass: true, h: 2, tool: 'axe', drop: () => 30, hidden: true },
+  32: { name: 'Tabela', color: 0xb08a58, block: true, thin: true, pass: true, h: 1, tool: 'axe' },
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
@@ -106,6 +107,7 @@ RECIPES.push(
   { in: { 4: 1, 7: 1 }, out: [101, 1], st: 'furnace' },
   { in: { 7: 8 }, out: [29, 1], st: 'table' },
   { in: { 7: 6 }, out: [30, 3], st: 'table' },
+  { in: { 7: 6, 100: 1 }, out: [32, 3], st: 'table' },
 );
 ARMOR_TIERS.forEach(([, mat], ti) => ARMOR_PARTS.forEach(([, , n], pi) =>
   RECIPES.push({ in: { [mat]: n }, out: [130 + ti * 4 + pi, 1], st: 'table' })));
@@ -293,7 +295,45 @@ for (const t of BLOCK_IDS) {
 const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && ITEMS[t] && !ITEMS[t].glass && !ITEMS[t].thin; };
 // Kapılar ince panel olarak çizilir: kapalı = blok ortasında, açık = bir kenara yaslanmış
 const doorClosedGeo = new THREE.BoxGeometry(1, 1, 0.15), doorOpenGeo = new THREE.BoxGeometry(0.15, 1, 1).translate(-0.425, 0, 0);
-const geoFor = t => t === 30 ? doorClosedGeo : t === 31 ? doorOpenGeo : geo;
+const signGeo = new THREE.BoxGeometry(0.9, 0.55, 0.08).translate(0, 0.1, 0);
+const geoFor = t => t === 30 ? doorClosedGeo : t === 31 ? doorOpenGeo : t === 32 ? signGeo : geo;
+
+// ================= Tabelalar =================
+// Yazı tabelanın üstünde, her zaman sana dönük bir etiket olarak görünür.
+// Online'da "players/sign_x_y_z" altında saklanır, herkes aynı yazıyı görür.
+const signs = {};                                         // "x_y_z" -> sprite
+const localSigns = JSON.parse(localStorage.getItem('signs') || '{}');
+function showSign(k, txt) {
+  if (signs[k]) { scene.remove(signs[k]); delete signs[k]; }
+  if (!txt) return;
+  const c = document.createElement('canvas'); c.width = 512; c.height = 160;
+  const g = c.getContext('2d');
+  g.fillStyle = '#c9a26b'; g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#6b4a24'; g.lineWidth = 10; g.strokeRect(5, 5, 502, 150);
+  g.fillStyle = '#2a1a08'; g.font = 'bold 40px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const words = String(txt).split(' '), lines = [''];      // basit satır kaydırma (en fazla 3 satır)
+  for (const w of words) { const t = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(t).width > 470 && lines.length < 3) lines.push(w); else lines[lines.length - 1] = t; }
+  lines.forEach((l, i) => g.fillText(l, 256, 80 + (i - (lines.length - 1) / 2) * 44));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c) }));
+  const [x, y, z] = k.split('_').map(Number);
+  s.scale.set(1.6, 0.5, 1); s.position.set(x + 0.5, y + 1.15, z + 0.5);
+  s.userData.txt = txt;
+  scene.add(s); signs[k] = s;
+}
+function writeSign(x, y, z, txt) {
+  const k = `${x}_${y}_${z}`; txt = String(txt || '').slice(0, 60);
+  showSign(k, txt);
+  if (net.online) net.setSign(k, txt);
+  else { if (txt) localSigns[k] = txt; else delete localSigns[k]; localStorage.setItem('signs', JSON.stringify(localSigns)); }
+}
+function askSign(x, y, z) {
+  const k = `${x}_${y}_${z}`;
+  const old = signs[k] ? signs[k].userData.txt : '';
+  mining = false; for (const kk in keys) keys[kk] = false;
+  const t = prompt('Tabelaya ne yazılsın? (en fazla 60 harf)', old || '');
+  if (t !== null) writeSign(x, y, z, t);
+}
+for (const k in localSigns) setTimeout(() => showSign(k, localSigns[k]));
 const exposed = (x, y, z) =>
   !opaque(x + 1, y, z) || !opaque(x - 1, y, z) || !opaque(x, y + 1, z) ||
   (y > 0 && !opaque(x, y - 1, z)) || !opaque(x, y, z + 1) || !opaque(x, y, z - 1);
@@ -339,6 +379,7 @@ function rebuildSome(limit) {
 function setBlock(x, y, z, t, fromNet = false) {
   if (!inside(x, y, z) || (t && !materials[t])) return;   // bilinmeyen blok (daha yeni sürümden) yok sayılır
   world[idx(x, y, z)] = t;
+  if (t !== 32 && signs[`${x}_${y}_${z}`]) showSign(`${x}_${y}_${z}`, '');   // tabela kırıldıysa yazısı da gitsin
   markDirty(x, z);
   if (!fromNet) net.sendBlock(x, y, z, t);
 }
@@ -689,6 +730,7 @@ function useItem() {
   // Önce baktığın bloğa bak: sandıksa aç, kapıysa aç/kapa
   const hit = aim();
   if (hit && hit.t === 29) { openChest(hit.x, hit.y, hit.z); return; }
+  if (hit && hit.t === 32) { askSign(hit.x, hit.y, hit.z); return; }   // tabelaya sağ tık → yazıyı değiştir
   if (hit && (hit.t === 30 || hit.t === 31)) { toggleDoor(hit.x, hit.y, hit.z); handSwing = 0.25; return; }
   const id = held();
   if (id && ITEMS[id].food) eat(id); else place();
@@ -719,6 +761,7 @@ function place() {
     setBlock(nx, ny + 1, nz, 30);
   }
   setBlock(nx, ny, nz, id); inv[id]--; save(); handSwing = 0.25;
+  if (id === 32) askSign(nx, ny, nz);
 }
 addEventListener('mouseup', e => { if (e.button === 0) mining = false; });
 
@@ -735,6 +778,7 @@ function updateMining(dt, hit) {
   if (mineTime >= time) {
     if (t === 30 || t === 31) for (const yy of doorHalves(x, y, z)) if (yy !== y) setBlock(x, yy, z, 0); // diğer yarı da gider
     if (t === 29) breakChest(x, y, z);                 // içindekiler yere saçılır
+    if (t === 32) writeSign(x, y, z, '');              // tabelanın yazısını sil
     setBlock(x, y, z, 0);
     if (canDrop) { const d = ITEMS[t].drop ? ITEMS[t].drop() : t; if (d) spawnDrop(d, x + 0.5, y + 0.5, z + 0.5); }
     if (ITEMS[t].h > 0.3) wearTool(ITEMS[held()]?.toolKind === 'sword' ? 2 : 1);   // kılıçla kazmak 2 kat yıpratır
@@ -1351,7 +1395,7 @@ addEventListener('keyup', e => keys[e.code] = false);
 
 // ================= Online (Firebase) =================
 const others = {};
-const net = { watchChest: () => () => {}, chestTake: async () => 0, chestPut: async () => false, chestClear: async () => ({}), hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
+const net = { setSign() {}, watchChest: () => () => {}, chestTake: async () => 0, chestPut: async () => false, chestClear: async () => ({}), hitPlayer() {}, sendMobs() {}, hitMob() {}, saveProgress() {}, sendBlock() {}, sendPos() {}, sendChat() {}, sendDrop() {}, removeDrop() {}, claimDrop: async () => false, online: false };
 async function startNetwork(name) {
   if (!firebaseConfig || !firebaseConfig.databaseURL) { addChat('', 'Firebase ayarı yok, tek oyunculu oynuyorsun.', true); return; }
   const v = '10.12.2';
@@ -1393,6 +1437,8 @@ async function startNetwork(name) {
   net.hitPlayer = (pid, dmg, yaw, from = name) =>
     push(ref(db, 'players/hit_' + pid), { from, dmg, yaw: +yaw.toFixed(2) }).catch(() => {});
   // Ortak askerler: yönetici durumlarını "players/mobs"a yazar, vuruşlar "players/mobhit"e gider
+  net.setSign = (k, t) => (t ? set(ref(db, 'players/sign_' + k), t) : remove(ref(db, 'players/sign_' + k))).catch(() => {});
+  for (const k in signs) showSign(k, '');               // çevrimdışı tabelalar yerine online olanlar gelsin
   net.sendMobs = st => set(ref(db, 'players/mobs'), st).catch(() => {});
   net.hitMob = (b, dmg, yaw) => push(ref(db, 'players/mobhit'), { b, dmg, yaw: +yaw.toFixed(2), from: me }).catch(() => {});
   onValue(ref(db, 'players/mobs'), s => applyMobs(s.val()));
@@ -1462,6 +1508,7 @@ async function startNetwork(name) {
   onChildAdded(query(ref(db, 'chat'), limitToLast(20)), s => { const d = s.val(); addChat(d.n, d.t); });
 
   const upd = s => {
+    if (s.key.startsWith('sign_')) { showSign(s.key.slice(5), String(s.val() || '').slice(0, 60)); return; }
     if (s.key === me || s.key.startsWith('save_') || s.key.startsWith('hit_') || s.key.startsWith('mob') || s.key.startsWith('chest_')) return;
     const d = s.val();
     let m = others[s.key];
@@ -1486,6 +1533,7 @@ async function startNetwork(name) {
   onChildAdded(ref(db, 'players'), upd);
   onChildChanged(ref(db, 'players'), upd);
   onChildRemoved(ref(db, 'players'), s => {
+    if (s.key.startsWith('sign_')) { showSign(s.key.slice(5), ''); return; }
     const m = others[s.key]; if (!m) return;
     addChat('', `${m.userData.name} ayrıldı`, true);
     scene.remove(m); delete others[s.key];
