@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { firebaseConfig } from './firebase-config.js';
 
 // ================= Ayarlar & eşyalar =================
@@ -436,6 +436,32 @@ const held = () => (inv[hot[slot]] ? hot[slot] : 0);
 // Giyilen zırh: yuva -> eşya id
 const armor = Object.assign({ head: 0, chest: 0, legs: 0, feet: 0 }, JSON.parse(localStorage.getItem('armor') || '{}'));
 const armorDef = () => Object.values(armor).reduce((s, id) => s + (ITEMS[id]?.def || 0), 0);
+// Dayanıklılık (eşyanın canı): aletler ve zırhlar kullandıkça yıpranır, 0 olunca kırılır.
+// Aynı türden birden fazla aletin varsa sadece kullanılan yıpranır; kırılınca sıradaki tam canla gelir.
+const TOOL_DUR = [60, 130, 250, 1560], ARMOR_DUR = [80, 110, 240, 500];
+const maxDur = id => {
+  const it = ITEMS[id]; if (!it) return 0;
+  if (it.toolKind) return TOOL_DUR[it.tier - 1] || 0;
+  if (it.armor) return ARMOR_DUR[Math.floor((id - 130) / 4)] || 100;
+  return 0;
+};
+const dur = JSON.parse(localStorage.getItem('dur') || '{}');          // alet id -> kalan can
+const armorDur = JSON.parse(localStorage.getItem('armorDur') || '{}'); // yuva -> kalan can
+const durOf = id => dur[id] ?? maxDur(id);
+function wearTool(n = 1) {
+  const id = held(); if (!maxDur(id)) return;
+  dur[id] = durOf(id) - n;
+  if (dur[id] <= 0) { delete dur[id]; inv[id]--; addChat('', `💥 ${ITEMS[id].name} kırıldı!`, true); }
+  save();
+}
+function wearArmor() {
+  for (const s in armor) {
+    const id = armor[s]; if (!id) continue;
+    armorDur[s] = (armorDur[s] ?? maxDur(id)) - 1;
+    if (armorDur[s] <= 0) { delete armorDur[s]; armor[s] = 0; addChat('', `💥 ${ITEMS[id].name} kırıldı!`, true); }
+  }
+  save();
+}
 const bar = document.getElementById('bar');
 for (let i = 0; i < 9; i++) bar.appendChild(document.createElement('div'));
 function save() {
@@ -443,6 +469,7 @@ function save() {
   for (const id in inv) if (inv[id] <= 0) delete inv[id];
   localStorage.setItem('inv2', JSON.stringify(inv)); localStorage.setItem('hot2', JSON.stringify(hot));
   localStorage.setItem('armor', JSON.stringify(armor));
+  localStorage.setItem('dur', JSON.stringify(dur)); localStorage.setItem('armorDur', JSON.stringify(armorDur));
   const ab = document.querySelector('#stats .ar b'); if (ab) ab.style.width = (armorDef() / 20) * 100 + '%';
   [...bar.children].forEach((d, i) => {
     const id = hot[i];
@@ -450,6 +477,8 @@ function save() {
     d.textContent = id && inv[id] > 1 ? inv[id] : '';
     d.title = id ? ITEMS[id].name : '';
     d.classList.toggle('sel', i === slot);
+    const md = maxDur(id), r = md ? durOf(id) / md : 1;      // yıpranmışsa altta renkli can çizgisi
+    d.style.boxShadow = md && r < 1 ? `inset 0 -4px 0 0 hsl(${r * 120},90%,45%)` : '';
   });
   if (invOpen) renderInv();
 }
@@ -491,12 +520,12 @@ function renderInv() {
   const SLOT_NAMES = { head: 'Kask', chest: 'Göğüslük', legs: 'Pantolon', feet: 'Bot' };
   let h = `<h2>Zırh <small>(🛡 ${armorDef()}/20 · tıkla → çıkar)</small></h2><div class="grid">`;
   for (const s in armor) h += armor[s]
-    ? `<div class="slot worn" data-slot="${s}">${ic(armor[s])}${ITEMS[armor[s]].name}</div>`
+    ? `<div class="slot worn" data-slot="${s}">${ic(armor[s])}${ITEMS[armor[s]].name} <small>❤${armorDur[s] ?? maxDur(armor[s])}/${maxDur(armor[s])}</small></div>`
     : `<div class="slot empty">${SLOT_NAMES[s]}: boş</div>`;
   h += '</div><h2>Envanter <small>(tıkla → hotbar\'a koy · zırhsa giy)</small></h2><div class="grid">';
   const ids = Object.keys(inv);
   if (!ids.length) h += '<p>Boş. Blok kır, düşenleri topla!</p>';
-  for (const id of ids) h += `<div class="slot" data-id="${id}">${ic(id)}${ITEMS[id].name}<b>${inv[id]}</b></div>`;
+  for (const id of ids) h += `<div class="slot" data-id="${id}">${ic(id)}${ITEMS[id].name}${maxDur(id) ? ` <small>❤${durOf(id)}/${maxDur(id)}</small>` : ''}<b>${inv[id]}</b></div>`;
   h += '</div><h2>Üretim</h2><p class="st">Çalışma masası: ' + (st.table ? '✅' : '❌') + ' · Fırın: ' + (st.furnace ? '✅' : '❌') +
        ' · <label><input type="checkbox" id="onlyOk" ' + (onlyCraftable ? 'checked' : '') + '> sadece yapabileceklerim</label></p><div class="grid">';
   // Yapılabilenler önce
@@ -708,6 +737,7 @@ function updateMining(dt, hit) {
     if (t === 29) breakChest(x, y, z);                 // içindekiler yere saçılır
     setBlock(x, y, z, 0);
     if (canDrop) { const d = ITEMS[t].drop ? ITEMS[t].drop() : t; if (d) spawnDrop(d, x + 0.5, y + 0.5, z + 0.5); }
+    if (ITEMS[t].h > 0.3) wearTool(ITEMS[held()]?.toolKind === 'sword' ? 2 : 1);   // kılıçla kazmak 2 kat yıpratır
     mineKey = ''; mineTime = 0;
   }
 }
@@ -724,7 +754,7 @@ function drawStats() {
 // armored: zırh bu hasarı azaltır mı (vuruşlar evet; düşme ve açlık hayır)
 function damage(n, armored = false) {
   if (dead || n <= 0) return;
-  if (armored) n *= 1 - Math.min(0.8, armorDef() * 0.04);
+  if (armored) { n *= 1 - Math.min(0.8, armorDef() * 0.04); wearArmor(); }
   stats.hp = Math.max(0, stats.hp - n);
   hurtEl.style.opacity = 0.5; setTimeout(() => hurtEl.style.opacity = 0, 150);
   if (stats.hp <= 0) die();
@@ -762,7 +792,7 @@ function updateStats(dt) {
     const pos = { x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2) };
     localStorage.setItem('pos2', JSON.stringify(pos));
     localStorage.setItem('savedAt', Date.now());
-    net.saveProgress({ inv, hot, stats, pos, armor, t: Date.now() });
+    net.saveProgress({ inv, hot, stats, pos, armor, dur, armorDur, t: Date.now() });
   }
   drawStats();
 }
@@ -938,7 +968,7 @@ function tryAttack() {
   const pid = hitObj.userData.pid;
   if (pid) {
     const dmg = tool.toolKind === 'sword' ? 2 + tool.tier : tool.toolKind ? 2 : 1;
-    net.hitPlayer(pid, dmg, player.yaw);
+    net.hitPlayer(pid, dmg, player.yaw); wearTool(tool.toolKind === 'sword' ? 1 : 2);
     const m = others[pid];
     if (m) { m.traverse(o => o.material?.emissive?.setHex(0x990000)); setTimeout(() => m.traverse(o => o.material?.emissive?.setHex(0)), 250); }
     stats.food = Math.max(0, stats.food - 0.1);
@@ -948,6 +978,7 @@ function tryAttack() {
   const dmg = tool.toolKind === 'sword' ? 3 + tool.tier * 2 : tool.toolKind ? 2 : 1;
   stats.food = Math.max(0, stats.food - 0.1);
   handSwing = 0.25;
+  wearTool(tool.toolKind === 'sword' ? 1 : 2);
   if (a.bot) {
     a.hurt = 0.3;
     if (isHost()) hitBot(a, dmg, player.yaw, null);
@@ -1329,6 +1360,8 @@ async function startNetwork(name) {
       hot.splice(0, 9, ...((s.hot && s.hot.length === 9) ? s.hot : [0, 0, 0, 0, 0, 0, 0, 0, 0]));
       if (s.stats) Object.assign(stats, s.stats);
       if (s.armor) Object.assign(armor, s.armor);
+      if (s.dur) Object.assign(dur, s.dur);
+      if (s.armorDur) Object.assign(armorDur, s.armorDur);
       if (s.pos) { player.pos.set(s.pos.x, s.pos.y + 0.05, s.pos.z); player.yaw = s.pos.r || 0; player.vel.set(0, 0, 0); }
       save(); drawStats();
       addChat('', 'Kayıtlı ilerlemen yüklendi.', true);
