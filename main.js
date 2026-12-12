@@ -888,6 +888,20 @@ function damage(n, armored = false) {
   if (stats.hp <= 0) die();
   drawStats();
 }
+// Eşyanın değeri: ne kadar yüksekse ölünce kaybolma şansı o kadar düşük
+function itemValue(id) {
+  if (id === 151) return 60;                                      // işçi
+  if ([107, 15, 18].includes(id)) return 25;                      // elmas
+  const it = ITEMS[id] || {};
+  if (it.armor || it.toolKind) {                                  // alet/zırh: malzemesine göre
+    const tier = it.toolKind ? it.tier : Math.floor((id - 130) / 4) + 1;   // zırh: 1 deri, 2 altın, 3 demir, 4 elmas
+    return [1, 3, 6, 10, 25][tier] || 3;
+  }
+  if ([106, 14, 17, 109].includes(id)) return 12;                 // altın
+  if ([102, 12, 22, 150].includes(id)) return 6;                  // demir, golem
+  if ([101, 11, 23, 29, 13, 10].includes(id)) return 2;           // kömür, sandık, fırın, masa
+  return 1;                                                       // sıradan bloklar
+}
 function die() {
   dead = true; mining = false; joy.x = joy.y = 0;
   // Ölünce çantadan rastgele 2 eşya kaybolur (her seferinde rastgele bir türden 1 tane)
@@ -895,7 +909,11 @@ function die() {
   for (let i = 0; i < 2; i++) {
     const ids = Object.keys(inv).filter(id => inv[id] > 0);
     if (!ids.length) break;
-    const id = ids[Math.floor(Math.random() * ids.length)];
+    // Değerli eşyaların seçilme şansı daha düşük (ağırlık = 1 / değer)
+    const w = ids.map(id => 1 / itemValue(+id)), sum = w.reduce((s, x) => s + x, 0);
+    let r = Math.random() * sum, k = 0;
+    while (k < ids.length - 1 && (r -= w[k]) > 0) k++;
+    const id = ids[k];
     inv[id]--; lost.push(ITEMS[id].name);
   }
   if (lost.length) { save(); addChat('', `💀 Öldün! Kaybettiklerin: ${lost.join(', ')}`, true); }
