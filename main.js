@@ -43,6 +43,7 @@ const ITEMS = {
   // Kapı: ince panel; 30 kapalı (içinden geçilmez), 31 açık (geçilir). Envanterde sadece 30 olur.
   30: { name: 'Kapı', color: 0xa07850, block: true, thin: true, h: 2, tool: 'axe' },
   31: { name: 'Kapı', color: 0xa07850, block: true, thin: true, pass: true, h: 2, tool: 'axe', drop: () => 30, hidden: true },
+  33: { name: 'Meşale', color: 0xffc040, block: true, thin: true, pass: true, h: 0.05 },
   32: { name: 'Tabela', color: 0xb08a58, block: true, thin: true, pass: true, h: 1, tool: 'axe' },
   150: { name: 'Golem', color: 0x9a9a8e, golemItem: true },
   100: { name: 'Çubuk', color: 0x9c7a4a },
@@ -110,6 +111,7 @@ RECIPES.push(
   { in: { 7: 6 }, out: [30, 3], st: 'table' },
   { in: { 7: 6, 100: 1 }, out: [32, 3], st: 'table' },
   { in: { 4: 3, 3: 5 }, out: [150, 1], st: 'table' },
+  { in: { 101: 1, 100: 1 }, out: [33, 4] },
 );
 ARMOR_TIERS.forEach(([, mat], ti) => ARMOR_PARTS.forEach(([, , n], pi) =>
   RECIPES.push({ in: { [mat]: n }, out: [130 + ti * 4 + pi, 1], st: 'table' })));
@@ -140,6 +142,7 @@ function itemCanvas(id) {
         if (x === 0 || y === 0 || x === 15 || y === 15 || y === 6) k = 0.55;
         if (x >= 7 && x <= 8 && y >= 5 && y <= 8) col = new THREE.Color(0xd8c040), k = 1;
       }
+      if (id === 33) { col = new THREE.Color(y < 5 ? (x % 3 ? 0xffd040 : 0xff8020) : 0x7a5530); k = 1; }   // meşale: üstte alev
       if (id === 30 || id === 31) {                    // kapı: dikey tahtalar, üstte iki pencere
         if (x % 4 === 0 || x === 15) k = 0.7;
         if (y >= 2 && y <= 6 && ((x >= 2 && x <= 6) || (x >= 9 && x <= 13))) k = 0.4;
@@ -260,9 +263,9 @@ function generate() {
       else {
         t = 3;
         // Maden damarları: derine indikçe nadir madenler
-        if (y < 10 && noise3(x / 2.5 + 300, y / 2.5, z / 2.5) > 0.86) t = 15;
-        else if (y < 18 && noise3(x / 2.5 + 200, y / 2.5, z / 2.5) > 0.84) t = 14;
-        else if (y < 36 && noise3(x / 3 + 100, y / 3, z / 3) > 0.8) t = 12;
+        if (y < 8 && noise3(x / 2.5 + 300, y / 2.5, z / 2.5) > 0.92) t = 15;      // elmas: çok nadir, en dipte
+        else if (y < 16 && noise3(x / 2.5 + 200, y / 2.5, z / 2.5) > 0.9) t = 14;  // altın: nadir
+        else if (y < 36 && noise3(x / 3 + 100, y / 3, z / 3) > 0.83) t = 12;      // demir: biraz azaldı
         else if (noise3(x / 3, y / 3 + 50, z / 3) > 0.76) t = 11;
       }
       // Mağaralar: iki gürültünün kesiştiği "solucan" tüneller + derinde büyük oyuklar
@@ -298,7 +301,17 @@ const opaque = (x, y, z) => { const t = getBlock(x, y, z); return t && ITEMS[t] 
 // Kapılar ince panel olarak çizilir: kapalı = blok ortasında, açık = bir kenara yaslanmış
 const doorClosedGeo = new THREE.BoxGeometry(1, 1, 0.15), doorOpenGeo = new THREE.BoxGeometry(0.15, 1, 1).translate(-0.425, 0, 0);
 const signGeo = new THREE.BoxGeometry(0.9, 0.55, 0.08).translate(0, 0.1, 0);
-const geoFor = t => t === 30 ? doorClosedGeo : t === 31 ? doorOpenGeo : t === 32 ? signGeo : geo;
+const torchGeo = new THREE.BoxGeometry(0.14, 0.6, 0.14).translate(0, -0.2, 0);
+const geoFor = t => t === 30 ? doorClosedGeo : t === 31 ? doorOpenGeo : t === 32 ? signGeo : t === 33 ? torchGeo : geo;
+// Meşaleler: en yakın 8 tanesine gerçek ışık verilir (çok ışık oyunu yavaşlatır)
+const torches = new Set();
+const torchLights = Array.from({ length: 8 }, () => { const l = new THREE.PointLight(0xffaa44, 0, 11, 1); scene.add(l); return l; });
+function updateTorchLights() {
+  const p = player.pos, near = [];
+  for (const k of torches) { const [x, y, z] = k.split(',').map(Number); const d = (x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2; if (d < 900) near.push([d, x, y, z]); }
+  near.sort((a, b) => a[0] - b[0]);
+  torchLights.forEach((l, i) => { const n = near[i]; if (n) { l.position.set(n[1] + 0.5, n[2] + 0.75, n[3] + 0.5); l.intensity = 2.2 + Math.sin(performance.now() / 90 + i) * 0.15; } else l.intensity = 0; });
+}
 
 // ================= Tabelalar =================
 // Yazı tabelanın üstünde, her zaman sana dönük bir etiket olarak görünür.
@@ -381,6 +394,7 @@ function rebuildSome(limit) {
 function setBlock(x, y, z, t, fromNet = false) {
   if (!inside(x, y, z) || (t && !materials[t])) return;   // bilinmeyen blok (daha yeni sürümden) yok sayılır
   world[idx(x, y, z)] = t;
+  if (t === 33) torches.add(key(x, y, z)); else torches.delete(key(x, y, z));
   if (t !== 32 && signs[`${x}_${y}_${z}`]) showSign(`${x}_${y}_${z}`, '');   // tabela kırıldıysa yazısı da gitsin
   markDirty(x, z);
   if (!fromNet) net.sendBlock(x, y, z, t);
@@ -1745,6 +1759,7 @@ function frame(now) {
   updateHand(dt);
   updateOthers(dt);
   updateSky();
+  updateTorchLights();
   fadeChat();
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · ${isNight ? '🌙 Gece (askerler daha uzaktan görür)' : '☀ Gündüz'} · T: sohbet · E: envanter`;
