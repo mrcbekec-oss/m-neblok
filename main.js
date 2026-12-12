@@ -915,8 +915,9 @@ function die() {
     while (k < ids.length - 1 && (r -= w[k]) > 0) k++;
     const id = ids[k];
     inv[id]--; lost.push(ITEMS[id].name);
+    spawnDrop(+id, player.pos.x, player.pos.y + 0.8, player.pos.z, undefined, undefined, 3);   // yere düşer, 3 sn sonra alınabilir
   }
-  if (lost.length) { save(); addChat('', `💀 Öldün! Kaybettiklerin: ${lost.join(', ')}`, true); }
+  if (lost.length) { save(); addChat('', `💀 Öldün! Yere düşenler: ${lost.join(', ')} (öldüğün yere gidip alabilirsin)`, true); }
   for (const k in keys) keys[k] = false;
   deadEl.style.display = 'flex'; menu.style.display = 'none';
   document.exitPointerLock();
@@ -1418,6 +1419,7 @@ function golemThink(a, dt) {
   let tgt = null, best = Infinity;
   for (const t of list) {
     if (Math.hypot(t.pos.x - home.x, t.pos.z - home.z) > (a.worker ? 3 : GOLEM_R)) continue;   // alan dışına çıkmaz
+    if (!canSee(p, t.pos)) continue;                   // duvarın arkasındakini görmez
     const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z);
     if (d < best) { best = d; tgt = t; }
   }
@@ -1586,6 +1588,16 @@ function workerThink(a, dt) {
   return speed;
 }
 for (const id in localGolems) setTimeout(() => setGolemCfg(id, localGolems[id]));
+// İki konum arasında duvar var mı? (göz hizasından göz hizasına, 0.25 blokta bir kontrol)
+function canSee(a, b) {
+  const ax = a.x, ay = a.y + 1.5, az = a.z, dx = b.x - ax, dy = b.y + 1.5 - ay, dz = b.z - az;
+  const n = Math.ceil(Math.hypot(dx, dy, dz) / 0.25);
+  for (let i = 1; i < n; i++) {
+    const k = i / n, t = getBlock(Math.floor(ax + dx * k), Math.floor(ay + dy * k), Math.floor(az + dz * k));
+    if (t && !ITEMS[t]?.pass && !ITEMS[t]?.glass) return false;   // cam ve açık kapıdan görür
+  }
+  return true;
+}
 function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }
 // Saldırılabilecek oyuncular: ben + diğerleri (canı olanlar)
 function botTargets() {
@@ -1605,6 +1617,7 @@ function botThink(a, dt) {
   // 1) Saldırı: en yakın oyuncu 12 blok içindeyse ya da ona biri vurduysa peşine düşer
   let tgt = null, best = isNight ? 20 : 12;              // gece daha uzaktan fark ederler
   for (const t of botTargets()) {
+    if (!canSee(p, t.pos)) continue;                   // duvarın arkasındakini görmez
     const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z);
     if (Math.abs(t.pos.y - p.y) > 6) continue;
     if (a.aggro > 0 && t.pid === a.aggroPid && d < 30) { tgt = t; break; }
