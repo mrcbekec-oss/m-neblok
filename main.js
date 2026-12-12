@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { firebaseConfig } from './firebase-config.js';
 
 // ================= Ayarlar & eşyalar =================
-const SIZE = 128;   // dünya genişliği (x,z)
+const SIZE = 256;   // dünya genişliği (x,z). Eski harita 128'di; eski alan aynen duruyor, etrafına yeni arazi eklendi
 const HEIGHT = 64;
 const CH = 16;      // chunk boyu: dünya 16×16 sütunlar halinde çizilir
 const SEED = 20261211; // herkes aynı dünyayı görsün diye sabit
@@ -424,7 +424,7 @@ function voxelRay(origin, dir, maxDist) {
 // ================= Oyuncu =================
 // Doğma noktası: haritanın ortasında en üstteki bloğun üstü (düşme hasarı almamak için)
 function spawnPoint() {
-  const c = Math.floor(SIZE / 2);
+  const c = 64;                                    // eski haritanın ortası: herkesin yapıları burada
   for (let r = 0; r < 40; r++) for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
     const y = surfaceY(c + dx, c + dz);        // açıkta bir çimen bul (ağaç tepesi değil)
     if (y > 0) return new THREE.Vector3(c + dx + 0.5, y + 0.01, c + dz + 0.5);
@@ -1064,7 +1064,7 @@ function surfaceY(x, z) {
 }
 function spawnAnimals() {
   const types = Object.keys(ANIMALS);
-  for (let tries = 0; animals.filter(a => !a.bot).length < 24 && tries < 400; tries++) {
+  for (let tries = 0; animals.filter(a => !a.bot && !a.golem).length < 50 && tries < 400; tries++) {
     const x = 2 + Math.floor(Math.random() * (SIZE - 4)), z = 2 + Math.floor(Math.random() * (SIZE - 4));
     const y = surfaceY(x, z);
     if (y > 0) makeAnimal(types[Math.floor(Math.random() * types.length)], x + 0.5, y, z + 0.5);
@@ -1171,7 +1171,7 @@ function hitAnimal(a, dmg, yaw) {
 // Askerler haritanın bir köşesinde köy kurar (evler + kule), yaklaşanlara saldırır.
 // Köy planı sabit olduğu için her oyuncunun ekranındaki askerler aynı köyü kurar; bloklar online'a yazılır.
 const BOT_NAMES = ['Kaan', 'Efe', 'Arda', 'Mert', 'Ayaz'];
-const BASE = { x: Math.floor(SIZE * 0.75), z: Math.floor(SIZE * 0.75) };
+const BASE = { x: 96, z: 96 };                     // köy eski yerinde kalsın
 BASE.y = (() => {
   let y = HEIGHT - 1;
   while (y > 0) { const t = getBlock(BASE.x, y, BASE.z); if (t && t !== 4 && t !== 5) break; y--; }
@@ -1709,9 +1709,15 @@ function openChat() {
   chatOpen = true; chatIn.style.display = 'block'; chatLog.classList.add('open'); menu.style.display = 'none';
   document.exitPointerLock(); setTimeout(() => chatIn.focus(), 0);
 }
+// Sohbet komutları
+function runCommand(t) {
+  if (t === '/golem') { addItem(150, 64); addChat('', '🛡 64 Golem çantana eklendi!', true); }
+  else addChat('', 'Bilinmeyen komut. Kullanılabilir: /golem', true);
+}
 function closeChat(send) {
   const t = chatIn.value.trim().slice(0, 120);
-  if (send && t) { if (net.online) net.sendChat(t); else addChat(myName, t); }
+  if (send && t.startsWith('/')) runCommand(t.toLowerCase());          // komutlar sohbete gönderilmez
+  else if (send && t) { if (net.online) net.sendChat(t); else addChat(myName, t); }
   chatIn.value = ''; chatIn.style.display = 'none'; chatLog.classList.remove('open'); chatOpen = false;
   chatIn.blur(); lockOrPlay();
 }
