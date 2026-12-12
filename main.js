@@ -1602,6 +1602,17 @@ async function startNetwork(name) {
   });
   const myHits = ref(db, 'players/hit_' + me);
   onDisconnect(myHits).remove();
+  // Bağlantı koptuğunda Firebase 'çıkınca sil' komutunu bir kez kullanıp unutur. Her yeniden bağlanışta
+  // tekrar kuruyoruz; yoksa oyundan çıkan oyuncunun kaydı kalıp herkeste klon olarak görünüyordu.
+  onValue(ref(db, '.info/connected'), s => { if (s.val()) { onDisconnect(meRef).remove(); onDisconnect(myHits).remove(); } });
+  // Hayalet temizliği: 15 saniyedir hiç güncellenmeyen oyuncu kaydı çıkmış biridir, sil
+  setInterval(() => {
+    const now = Date.now();
+    for (const pid in others) if (now - (others[pid].userData.seen || 0) > 15000) {
+      scene.remove(others[pid]); delete others[pid];
+      remove(ref(db, 'players/' + pid)).catch(() => {}); remove(ref(db, 'players/hit_' + pid)).catch(() => {});
+    }
+  }, 5000);
   onChildAdded(myHits, s => {
     const h = s.val(); remove(s.ref);
     if (!h || dead || !started) return;
@@ -1632,7 +1643,7 @@ async function startNetwork(name) {
   let last = 0;
   net.sendPos = () => {
     const now = performance.now(); if (now - last < 100) return; last = now;
-    set(meRef, { n: name, x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2), hp: Math.ceil(stats.hp), h: held(), a: [armor.head, armor.chest, armor.legs, armor.feet] });
+    set(meRef, { n: name, x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), r: +player.yaw.toFixed(2), t: Date.now(), hp: Math.ceil(stats.hp), h: held(), a: [armor.head, armor.chest, armor.legs, armor.feet] });
   };
 
   const applyBlock = s => { const [x, y, z] = s.key.split('_').map(Number); setBlock(x, y, z, s.val(), true); };
@@ -1660,6 +1671,7 @@ async function startNetwork(name) {
     const u = m.userData;
     u.walk = u.target.distanceTo(new THREE.Vector3(d.x, d.y, d.z)) > 0.03 ? 1 : 0;
     u.target.set(d.x, d.y, d.z); u.yaw = d.r + Math.PI; u.name = d.n;
+    if (!u.seen || d.t !== u.lastT) u.seen = Date.now(); u.lastT = d.t;   // canlı mı? (t her gönderimde değişir)
     u.hp = d.hp ?? 20; u.bar.userData.set(u.hp, 20);
     setHandItem(u.H.hand, d.h || 0);
     const ak = String(d.a || ''); if (u.armorKey !== ak) { u.armorKey = ak; u.H.setArmor(d.a || []); }
