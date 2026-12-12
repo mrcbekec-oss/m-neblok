@@ -46,6 +46,7 @@ const ITEMS = {
   33: { name: 'Meşale', color: 0xffc040, block: true, thin: true, pass: true, h: 0.05 },
   32: { name: 'Tabela', color: 0xb08a58, block: true, thin: true, pass: true, h: 1, tool: 'axe' },
   150: { name: 'Golem', color: 0x9a9a8e, golemItem: true },
+  151: { name: 'İşçi', color: 0x8a5a2a },
   100: { name: 'Çubuk', color: 0x9c7a4a },
   101: { name: 'Kömür', color: 0x222222 },
   102: { name: 'Demir Külçe', color: 0xdedede },
@@ -111,6 +112,7 @@ RECIPES.push(
   { in: { 7: 6 }, out: [30, 3], st: 'table' },
   { in: { 7: 6, 100: 1 }, out: [32, 3], st: 'table' },
   { in: { 4: 3, 3: 5 }, out: [150, 1], st: 'table' },
+  { in: { 107: 10, 3: 10, 106: 10, 4: 120, 102: 10 }, out: [151, 1], st: 'table' },
   { in: { 101: 1, 100: 1 }, out: [33, 4] },
 );
 ARMOR_TIERS.forEach(([, mat], ti) => ARMOR_PARTS.forEach(([, , n], pi) =>
@@ -563,6 +565,7 @@ function nearBlock(type) {
 const ic = id => `<img src="${icon(id)}">`;
 let onlyCraftable = false;
 function renderInv() {
+  if (openWorkerId) { renderWorker(); return; }
   if (openChestKey) {                                 // sandık ekranı
     let h = '<h2>📦 Sandık <small>(tıkla → al)</small></h2><div class="grid">';
     const cids = Object.keys(chestView).filter(k => chestView[k] > 0 && ITEMS[k]);
@@ -574,14 +577,36 @@ function renderInv() {
     return;
   }
   const st = { table: nearBlock(10), furnace: nearBlock(13) };
+  const q = invSearch.trim().toLocaleLowerCase('tr');
+  const hit = id => !q || ITEMS[id].name.toLocaleLowerCase('tr').includes(q);
+  let h = `<div class="tabs"><button data-tab="inv" class="${invTab === 'inv' ? 'on' : ''}">🎒 Envanter</button>` +
+          `<button data-tab="book" class="${invTab === 'book' ? 'on' : ''}">📖 Tarif Kitabı</button>` +
+          `<input id="invSearch" placeholder="🔍 Eşya ara..." value="${esc(invSearch)}" autocomplete="off"></div>`;
+  if (invTab === 'book') {                            // bütün eşyalar ve nasıl elde edildikleri
+    const ids = Object.keys(ITEMS).map(Number).filter(id => !ITEMS[id].hidden && hit(id));
+    h += `<p class="st">${ids.length} eşya · 🪵 = çalışma masası gerekir · 🔥 = fırın gerekir</p>`;
+    if (!ids.length) h += '<p>Bulunamadı.</p>';
+    for (const id of ids) {
+      const recs = RECIPES.filter(r => r.out[0] === id);
+      const used = [...new Set(RECIPES.filter(r => r.in[id]).map(r => ITEMS[r.out[0]].name))];
+      h += `<div class="book">${ic(id)}<b>${ITEMS[id].name}</b> <small>(sende: ${inv[id] || 0})</small>`;
+      for (const r of recs) h += `<div>🔨 ${Object.entries(r.in).map(([t, n]) => `${n}${ic(t)}${ITEMS[t].name}`).join(' + ')} → ${r.out[1]} tane${r.st === 'table' ? ' 🪵' : r.st === 'furnace' ? ' 🔥' : ''}</div>`;
+      const src = howGet(id); if (src) h += `<div>🌍 ${src}</div>`;
+      if (!recs.length && !src) h += '<div>🌍 Dünyada bulunur, kırarak toplanır.</div>';
+      if (used.length) h += `<div><small>Kullanıldığı yer: ${used.slice(0, 8).join(', ')}${used.length > 8 ? '…' : ''}</small></div>`;
+      h += '</div>';
+    }
+    invEl.innerHTML = h + '<p><button id="invClose">Kapat</button> (veya E)</p>';
+    keepSearchFocus(); return;
+  }
   const SLOT_NAMES = { head: 'Kask', chest: 'Göğüslük', legs: 'Pantolon', feet: 'Bot' };
-  let h = `<h2>Zırh <small>(🛡 ${armorDef()}/20 · tıkla → çıkar)</small></h2><div class="grid">`;
+  h += `<h2>Zırh <small>(🛡 ${armorDef()}/20 · tıkla → çıkar)</small></h2><div class="grid">`;
   for (const s in armor) h += armor[s]
     ? `<div class="slot worn" data-slot="${s}">${ic(armor[s])}${ITEMS[armor[s]].name} <small>❤${armorDur[s] ?? maxDur(armor[s])}/${maxDur(armor[s])}</small></div>`
     : `<div class="slot empty">${SLOT_NAMES[s]}: boş</div>`;
   h += '</div><h2>Envanter <small>(tıkla → hotbar\'a koy · zırhsa giy)</small></h2><div class="grid">';
-  const ids = Object.keys(inv);
-  if (!ids.length) h += '<p>Boş. Blok kır, düşenleri topla!</p>';
+  const ids = Object.keys(inv).filter(hit);
+  if (!ids.length) h += q ? '<p>Çantanda bu isimde eşya yok.</p>' : '<p>Boş. Blok kır, düşenleri topla!</p>';
   for (const id of ids) h += `<div class="slot" data-id="${id}">${ic(id)}${ITEMS[id].name}${maxDur(id) ? ` <small>❤${durOf(id)}/${maxDur(id)}</small>` : ''}<b>${inv[id]}</b></div>`;
   h += '</div><h2>Üretim</h2><p class="st">Çalışma masası: ' + (st.table ? '✅' : '❌') + ' · Fırın: ' + (st.furnace ? '✅' : '❌') +
        ' · <label><input type="checkbox" id="onlyOk" ' + (onlyCraftable ? 'checked' : '') + '> sadece yapabileceklerim</label></p><div class="grid">';
@@ -590,13 +615,45 @@ function renderInv() {
     .sort((a, b) => b.ok - a.ok);
   for (const { r, i, ok } of list) {
     if (onlyCraftable && !ok) continue;
+    if (q && !hit(r.out[0]) && !Object.keys(r.in).some(hit)) continue;   // aramaya uyan tarifler
     const need = Object.entries(r.in).map(([t, n]) => `${n}${ic(t)}`).join(' + ');
     h += `<button class="rec" data-i="${i}" ${ok ? '' : 'disabled'} title="${r.st === 'table' ? 'Çalışma masası gerekir' : r.st === 'furnace' ? 'Fırın gerekir' : ''}">${need} → ${r.out[1]}${ic(r.out[0])} ${ITEMS[r.out[0]].name}${r.st === 'table' ? ' 🪵' : r.st === 'furnace' ? ' 🔥' : ''}</button>`;
   }
   invEl.innerHTML = h + '</div><p><button id="invClose">Kapat</button> (veya E)</p>';
+  keepSearchFocus();
+}
+let invSearch = '', invTab = 'inv', searchFocused = false;
+// Yeniden çizince arama kutusu odağını ve imleç yerini kaybetmesin
+function keepSearchFocus() {
+  const s = document.getElementById('invSearch');
+  if (s && searchFocused) { s.focus(); s.setSelectionRange(s.value.length, s.value.length); }
+}
+invEl.addEventListener('input', e => { if (e.target.id === 'invSearch') { invSearch = e.target.value; searchFocused = true; renderInv(); } });
+invEl.addEventListener('focusin', e => { if (e.target.id === 'invSearch') searchFocused = true; });
+invEl.addEventListener('focusout', e => { if (e.target.id === 'invSearch') setTimeout(() => { if (document.activeElement?.id !== 'invSearch') searchFocused = false; }); });
+invEl.addEventListener('keydown', e => {             // arama kutusuna yazarken oyun tuşları çalışmasın
+  if (e.target.id !== 'invSearch') return;
+  e.stopPropagation();
+  if (e.key === 'Escape') { e.target.blur(); searchFocused = false; }
+});
+// Tarifle yapılamayan (ya da başka yoldan da gelen) eşyaların nereden bulunduğu
+function howGet(id) {
+  const tier = n => ['', 'tahta', 'taş', 'demir'][n] || 'demir';
+  const S = {
+    1: 'Yerin üstünde. Kırınca Toprak düşer.', 5: 'Ağaçlarda. Kırınca bazen Elma, Çubuk ya da Yaprak düşer.',
+    16: 'Dünyanın en dibinde. Kırılamaz.', 100: 'Yaprak kırınca da düşer.', 101: 'Kömür Cevheri kırınca düşer.',
+    102: 'Askerleri yenince de düşer.', 103: 'Yaprak kırınca (az ihtimalle) ve askerlerden düşer.', 104: 'Koyun, inek ve tavuklardan düşer.',
+    107: 'Elmas Cevheri kırınca düşer (en dipte, çok nadir).', 108: 'İneklerden ve askerlerden düşer.', 19: 'Koyunlardan düşer.',
+  };
+  if (S[id]) return S[id];
+  const it = ITEMS[id];
+  if ([2, 3, 4, 6, 11, 12, 14, 15].includes(id)) return 'Dünyada bulunur, kırarak toplanır' + (it.need ? ` (en az ${tier(it.need)} kazma gerekir).` : '.');
+  return '';
 }
 invEl.addEventListener('click', e => {
   if (e.target.id === 'invClose') { toggleInv(); return; }
+  const tb = e.target.closest('[data-tab]'); if (tb) { invTab = tb.dataset.tab; renderInv(); return; }
+  const wb = e.target.closest('[data-wk]'); if (wb) { workerAction(wb.dataset.wk); return; }
   const cs = e.target.closest('.cslot'); if (cs) { chestTake(+cs.dataset.cid); return; }
   const ps = e.target.closest('.pslot'); if (ps) { chestPut(+ps.dataset.pid); return; }
   if (e.target.id === 'onlyOk') { onlyCraftable = e.target.checked; renderInv(); return; }
@@ -621,7 +678,7 @@ function toggleInv() {
   invOpen = !invOpen;
   invEl.style.display = invOpen ? 'block' : 'none';
   if (invOpen) { renderInv(); menu.style.display = 'none'; document.exitPointerLock(); }
-  else { closeChest(); if (!touch) menu.style.display = 'flex'; lockOrPlay(); }
+  else { closeChest(); openWorkerId = null; if (!touch) menu.style.display = 'flex'; lockOrPlay(); }
 }
 
 // ================= Sandık =================
@@ -745,7 +802,12 @@ addEventListener('mousedown', e => {
 function useItem() {
   // Önce baktığın bloğa bak: sandıksa aç, kapıysa aç/kapa
   const hit = aim();
-  const gl = golemAt(); if (gl) { editGolem(gl.name); return; }      // golemine sağ tık → dostları düzenle
+  const gl = golemAt(); if (gl) { if (gl.worker) openWorker(gl.name); else editGolem(gl.name); return; }
+  if (held() === 151 && hit) {                       // işçiyi baktığın bloğun üstüne koy
+    const nx = hit.x + hit.normal[0], ny = hit.y + hit.normal[1], nz = hit.z + hit.normal[2];
+    if (!getBlock(nx, ny, nz) && !getBlock(nx, ny + 1, nz)) { inv[151]--; save(); placeWorker(nx, ny, nz); }
+    return;
+  }      // golemine sağ tık → dostları düzenle
   if (held() === 150 && hit) {                       // golemi baktığın bloğun üstüne kur
     const nx = hit.x + hit.normal[0], ny = hit.y + hit.normal[1], nz = hit.z + hit.normal[2];
     if (!getBlock(nx, ny, nz) && !getBlock(nx, ny + 1, nz)) { inv[150]--; save(); placeGolem(nx, ny, nz); }
@@ -828,6 +890,15 @@ function damage(n, armored = false) {
 }
 function die() {
   dead = true; mining = false; joy.x = joy.y = 0;
+  // Ölünce çantadan rastgele 2 eşya kaybolur (her seferinde rastgele bir türden 1 tane)
+  const lost = [];
+  for (let i = 0; i < 2; i++) {
+    const ids = Object.keys(inv).filter(id => inv[id] > 0);
+    if (!ids.length) break;
+    const id = ids[Math.floor(Math.random() * ids.length)];
+    inv[id]--; lost.push(ITEMS[id].name);
+  }
+  if (lost.length) { save(); addChat('', `💀 Öldün! Kaybettiklerin: ${lost.join(', ')}`, true); }
   for (const k in keys) keys[k] = false;
   deadEl.style.display = 'flex'; menu.style.display = 'none';
   document.exitPointerLock();
@@ -1248,14 +1319,18 @@ const GOLEM_HP = ANIMALS.inek.hp * 5, GOLEM_R = 10;
 const golemCfg = {};                                      // id -> { x, y, z, o, f }
 const localGolems = JSON.parse(localStorage.getItem('golems') || '{}');
 const golemFriends = c => [c.o, ...String(c.f || '').split(',')].map(s => s.trim().toLowerCase()).filter(Boolean);
+const golemLabel = c => c.k === 'w' ? `👷 İşçi Sv${c.lvl || 1} (${c.o}) · ${TASK_NAMES[c.task] || 'Boşta'}` : '🛡 Golem (' + c.o + ')';
 function makeGolem(id, c) {
-  const H = makeHumanoid(0x9a9a8e, 0x7a7a70);
-  const g = H.g; g.scale.setScalar(1.35);
-  const tag = nameTag('🛡 Golem (' + c.o + ')', '#c8f0ff'); tag.position.y = 2.4; g.add(tag);
-  const bar = makeHpBar(2.15); bar.userData.set(GOLEM_HP, GOLEM_HP); g.add(bar);
-  const a = { golem: true, name: id, cfg: c, g, legs: H.legs, arms: H.arms, bar, maxHp: GOLEM_HP, hp: c.hp ?? GOLEM_HP, yaw: 0, vy: 0,
+  const W = c.k === 'w';
+  const H = W ? makeHumanoid(0x8a5a2a, 0x3a3a5a) : makeHumanoid(0x9a9a8e, 0x7a7a70);
+  const g = H.g; g.scale.setScalar(W ? 1 : 1.35);
+  if (W) { H.setArmor([0, 0, 0, 0]); setHandItem(H.hand, 115); }   // elinde taş kazma
+  const tag = nameTag(golemLabel(c), W ? '#ffe08a' : '#c8f0ff'); tag.position.y = W ? 2.5 : 2.4; g.add(tag);
+  const MAX = W ? WORKER_HP : GOLEM_HP;
+  const bar = makeHpBar(2.15); bar.userData.set(MAX, MAX); g.add(bar);
+  const a = { golem: true, worker: W, tag, label: golemLabel(c), hand: H.hand, name: id, cfg: c, g, legs: H.legs, arms: H.arms, bar, maxHp: MAX, hp: c.hp ?? MAX, yaw: 0, vy: 0,
               onGround: false, walk: 0, hurt: 0, phase: 0, cool: 0, swing: 0, net: null };
-  bar.userData.set(a.hp, GOLEM_HP);
+  bar.userData.set(a.hp, MAX);
   g.position.set(c.x, c.y, c.z);
   scene.add(g); g.traverse(o => o.userData.animal = a);
   animals.push(a);
@@ -1265,7 +1340,10 @@ function setGolemCfg(id, c) {                            // ayar geldi/değişti
   const a = animals.find(b => b.golem && b.name === id);
   if (!c) { delete golemCfg[id]; if (a) { scene.remove(a.g); animals.splice(animals.indexOf(a), 1); } return; }
   golemCfg[id] = c;
-  if (a) a.cfg = c; else makeGolem(id, c);
+  if (!a) { makeGolem(id, c); return; }
+  a.cfg = c;
+  const lb = golemLabel(c);                              // seviye/görev değiştiyse etiketi yenile
+  if (lb !== a.label) { a.g.remove(a.tag); a.tag = nameTag(lb, '#ffe08a'); a.tag.position.y = 2.5; a.g.add(a.tag); a.label = lb; }
 }
 function saveGolem(id, c) {
   setGolemCfg(id, c);
@@ -1301,12 +1379,13 @@ function hitGolem(a, dmg) {
   if (a.hp <= 0) {
     const p = a.g.position;
     for (let i = 0; i < 3; i++) spawnDrop(3, p.x, p.y + 0.5, p.z);
-    addChat('', `🛡 ${a.cfg.o} oyuncusunun golemi yıkıldı!`, true);
+    addChat('', `🛡 ${a.cfg.o} oyuncusunun ${a.worker ? 'işçisi öldü' : 'golemi yıkıldı'}!`, true);
     saveGolem(a.name, null);
   }
 }
 // Golemin bu kare ne yapacağı (sadece yöneticide), yürüme hızını döner
 function golemThink(a, dt) {
+  if (a.worker && a.cfg.task !== 'koruma') return workerThink(a, dt);   // koruma görevindeki işçi golem gibi davranır
   const p = a.g.position, home = a.cfg, fr = golemFriends(a.cfg);
   a.cool -= dt; if (a.swing > 0) a.swing -= dt;
   if (a.arms) { a.arms[0].rotation.x = a.arms[1].rotation.x = a.swing > 0 ? -1.6 : -Math.sin(a.phase) * 0.4 * a.walk; }
@@ -1320,7 +1399,7 @@ function golemThink(a, dt) {
   }
   let tgt = null, best = Infinity;
   for (const t of list) {
-    if (Math.hypot(t.pos.x - home.x, t.pos.z - home.z) > GOLEM_R) continue;   // alan dışına çıkmaz
+    if (Math.hypot(t.pos.x - home.x, t.pos.z - home.z) > (a.worker ? 3 : GOLEM_R)) continue;   // alan dışına çıkmaz
     const d = Math.hypot(t.pos.x - p.x, t.pos.z - p.z);
     if (d < best) { best = d; tgt = t; }
   }
@@ -1329,15 +1408,164 @@ function golemThink(a, dt) {
     a.walk = best > 1.6 ? 1 : 0;
     if (best < 2.4 && a.cool <= 0) {
       a.cool = 1.2; a.swing = 0.35;
-      if (tgt.bot) { tgt.bot.hp -= 7; tgt.bot.hurt = 0.3; tgt.bot.vy = 6; tgt.bot.bar.userData.set(tgt.bot.hp, tgt.bot.maxHp); if (tgt.bot.hp <= 0) killBot(tgt.bot); }
-      else if (tgt.pid === null) { damage(5, true); player.vel.y = 8; }
-      else net.hitPlayer(tgt.pid, 5, a.yaw + Math.PI, 'Golem');
+      if (tgt.bot) { tgt.bot.hp -= a.worker ? 2 + (a.cfg.lvl || 1) : 7; tgt.bot.hurt = 0.3; tgt.bot.vy = 6; tgt.bot.bar.userData.set(tgt.bot.hp, tgt.bot.maxHp); if (tgt.bot.hp <= 0) killBot(tgt.bot); }
+      else if (tgt.pid === null) { damage(a.worker ? 2 + (a.cfg.lvl || 1) : 5, true); player.vel.y = 8; }
+      else net.hitPlayer(tgt.pid, a.worker ? 2 + (a.cfg.lvl || 1) : 5, a.yaw + Math.PI, a.worker ? 'İşçi' : 'Golem');
     }
     return 2.6;
   }
   const dh = Math.hypot(home.x - p.x, home.z - p.z);       // kimse yoksa yerine dön
   if (dh > 1.5) { a.yaw = Math.atan2(home.x - p.x, home.z - p.z); a.walk = 1; } else a.walk = 0;
   return 1.4;
+}
+// ================= İşçi =================
+// 100 Altın Külçe ile yapılır. Tıklayınca görev verilir: odun, taş, yemek toplar ya da 3 blok çevreyi korur.
+// Topladıklarını üstünde taşır; sahibi menüden alır. Altınla 5 seviyeye kadar yükseltilir.
+// Golemle aynı altyapıyı kullanır (k: 'w'), bu yüzden herkeste aynı görünür ve kayıtlı kalır.
+const WORKER_HP = ANIMALS.inek.hp * 2 + ANIMALS.tavuk.hp * 3;
+const TASK_NAMES = { odun: 'Odun kesiyor', tas: 'Taş topluyor', yemek: 'Yemek topluyor', koruma: 'Koruyor' };
+const WORK_R = 16;
+let openWorkerId = null;
+const wItems = c => Object.entries(c.it || {}).map(([k, n]) => [+k.slice(1), n]).filter(([id, n]) => ITEMS[id] && n > 0);
+const wCount = c => wItems(c).reduce((s, [, n]) => s + n, 0);
+const wCap = c => 32 * (c.lvl || 1);
+const upCost = c => 20 * (c.lvl || 1);
+const isMine = c => c && String(c.o).toLowerCase() === String(myName).toLowerCase();
+const esc = s => String(s).replace(/[<>&"]/g, '');
+function placeWorker(x, y, z) {
+  const id = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  saveGolem(id, { k: 'w', x: x + 0.5, y, z: z + 0.5, o: myName || 'Oyuncu', f: '', task: '', lvl: 1 });
+  addChat('', '👷 İşçin hazır! Ona sağ tıklayıp görev ver.', true);
+  setTimeout(() => openWorker(id), 50);
+}
+function openWorker(id) { openWorkerId = id; if (!invOpen) toggleInv(); else renderInv(); }
+function renderWorker() {
+  const c = golemCfg[openWorkerId];
+  if (!c) { invEl.innerHTML = '<p>Bu işçi artık yok.</p><p><button id="invClose">Kapat</button></p>'; return; }
+  const a = animals.find(b => b.name === openWorkerId), lvl = c.lvl || 1;
+  let h = `<h2>👷 İşçi · Seviye ${lvl}/5 <small>(sahibi: ${esc(c.o)} · ❤ ${Math.ceil(a ? a.hp : WORKER_HP)}/${WORKER_HP})</small></h2>`;
+  if (!isMine(c)) h += '<p>Bu işçi senin değil, sadece sahibi görev verebilir.</p>';
+  else {
+    h += '<h2>Görev <small>(tıkla)</small></h2><div class="grid">';
+    const T = { odun: '🪓 Odun kes', tas: '⛏ Taş topla', yemek: '🍖 Yemek topla', koruma: '🛡 Koru (3 blok)', '': '💤 Dinlen' };
+    for (const k in T) h += `<div class="slot${(c.task || '') === k ? ' worn' : ''}" data-wk="task:${k}">${T[k]}</div>`;
+    h += `</div><h2>Topladıkları <small>(${wCount(c)}/${wCap(c)}${wCount(c) >= wCap(c) ? ' · DOLU, boşalt!' : ''})</small></h2><div class="grid">`;
+    const items = wItems(c);
+    if (!items.length) h += '<p>Henüz bir şey yok.</p>';
+    for (const [id, n] of items) h += `<div class="slot">${ic(id)}${ITEMS[id].name}<b>${n}</b></div>`;
+    h += '</div>';
+    if (items.length) h += '<p><button data-wk="take">Hepsini al</button></p>';
+    h += lvl < 5
+      ? `<p><button data-wk="up">⬆ Seviye ${lvl + 1} yap (${upCost(c)} Altın Külçe · sende ${inv[106] || 0})</button><br><small>Daha hızlı çalışır, daha çok taşır, daha sert vurur.</small></p>`
+      : '<p>⭐ En yüksek seviyede!</p>';
+    h += '<p><button data-wk="pick">İşçiyi geri al (çantana eşya olarak döner)</button></p>';
+  }
+  invEl.innerHTML = h + '<p><button id="invClose">Kapat</button> (veya E)</p>';
+}
+function workerAction(act) {
+  const id = openWorkerId, c = golemCfg[id];
+  if (!isMine(c)) return;
+  const a = animals.find(b => b.name === id);
+  if (act.startsWith('task:')) {
+    const p = a ? a.g.position : c;                     // yeni görevin merkezi: işçinin şu an durduğu yer
+    saveGolem(id, { ...c, task: act.slice(5), x: +p.x.toFixed(2), y: Math.round(p.y), z: +p.z.toFixed(2) });
+  } else if (act === 'take') {
+    for (const [iid, n] of wItems(c)) addItem(iid, n);
+    saveGolem(id, { ...c, it: {} });
+  } else if (act === 'up') {
+    const cost = upCost(c);
+    if ((inv[106] || 0) < cost) { addChat('', `Yeterli altının yok (${cost} Altın Külçe lazım).`, true); return; }
+    inv[106] -= cost; save();
+    saveGolem(id, { ...c, lvl: (c.lvl || 1) + 1 });
+    addChat('', `⬆ İşçin seviye ${(c.lvl || 1) + 1} oldu!`, true);
+  } else if (act === 'pick') {
+    for (const [iid, n] of wItems(c)) addItem(iid, n);
+    addItem(151); saveGolem(id, null); toggleInv(); return;
+  }
+  if (invOpen) renderInv();
+}
+// Çalışma alanında istenen bloğu ara (işçiye en yakın olanı)
+function findWork(a, want) {
+  const c = a.cfg, p = a.g.position, hx = Math.floor(c.x), hy = Math.floor(c.y), hz = Math.floor(c.z);
+  let best = null, bd = Infinity;
+  const y0 = want === 4 ? hy - 3 : hy - 6, y1 = want === 4 ? hy + 8 : hy + 2;
+  for (let x = hx - WORK_R; x <= hx + WORK_R; x++) for (let z = hz - WORK_R; z <= hz + WORK_R; z++) for (let y = Math.max(1, y0); y <= y1; y++) {
+    if (getBlock(x, y, z) !== want || a.bad.has(key(x, y, z))) continue;
+    let top = y;                                       // taşın üstünde en fazla 3 blok toprak/çimen olabilir: önce onları kazar
+    if (want === 3) { while (top < y + 4 && [1, 2].includes(getBlock(x, top + 1, z))) top++; if (getBlock(x, top + 1, z)) continue; }
+    const d = (x - p.x) ** 2 + (z - p.z) ** 2 + (y - p.y) ** 2 * 2;
+    if (d < bd) { bd = d; best = { x, y: top, z }; }
+  }
+  return best;
+}
+function workerGive(a, id, n = 1) {
+  const c = a.cfg; c.it = c.it || {};
+  c.it['i' + id] = (c.it['i' + id] || 0) + n;
+  a.dirty = true;
+}
+// İşçinin bu kare ne yapacağı (sadece yöneticide), yürüme hızını döner
+function workerThink(a, dt) {
+  const c = a.cfg, lvl = c.lvl || 1, p = a.g.position;
+  a.bad = a.bad || new Set();
+  a.cool -= dt; if (a.swing > 0) a.swing -= dt;
+  if (a.arms) { a.arms[1].rotation.x = a.swing > 0 ? -1.5 : -Math.sin(a.phase) * 0.4 * a.walk; a.arms[0].rotation.x = Math.sin(a.phase) * 0.4 * a.walk; }
+  if (a.dirty && (a.wt = (a.wt || 0) - dt) <= 0) { a.wt = 3; a.dirty = false; saveGolem(a.name, { ...c }); }   // 3 sn'de bir kaydet
+  // Takılma kontrolü: yürümeye çalışıp 2 sn kıpırdamadıysa (ör. kazdığı çukurda) yüzeye tırman,
+  // 6 sn olduysa evine dön ve o hedefi bırak
+  a.lastP = a.lastP || p.clone();
+  if (a.walk && p.distanceTo(a.lastP) < 0.3) {
+    a.stuckT = (a.stuckT || 0) + dt;
+    if (a.stuckT > 6) { p.set(c.x, topY(Math.floor(c.x), Math.floor(c.z)), c.z); if (a.tgt) a.bad.add(key(a.tgt.x, a.tgt.y, a.tgt.z)); a.tgt = null; a.prey = null; a.stuckT = 0; }
+    else if (a.stuckT > 2 && !a.climbed) { p.y = topY(Math.floor(p.x), Math.floor(p.z)); a.climbed = true; }
+  } else if (p.distanceTo(a.lastP) >= 0.3) { a.lastP.copy(p); a.stuckT = 0; a.climbed = false; }
+  const speed = 1.6 + 0.3 * lvl, workTime = 2.5 / (1 + 0.5 * (lvl - 1));
+  const goHome = () => { const dh = Math.hypot(c.x - p.x, c.z - p.z); if (dh > 1.5) { a.yaw = Math.atan2(c.x - p.x, c.z - p.z); a.walk = 1; } else a.walk = 0; return speed; };
+  if (!c.task || wCount(c) >= wCap(c)) return goHome();   // görev yok ya da çantası dolu
+  if (c.task === 'yemek') {
+    if (!a.prey || !animals.includes(a.prey)) {
+      a.prey = null; let bd = 28 * 28;                    // yemek için daha geniş alana bakar
+      for (const b of animals) if (!b.bot && !b.golem) { const d = (b.g.position.x - c.x) ** 2 + (b.g.position.z - c.z) ** 2; if (d < bd) { bd = d; a.prey = b; } }
+      if (!a.prey) return goHome();
+    }
+    const q = a.prey.g.position, d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (Math.hypot(q.x - c.x, q.z - c.z) > 36) { a.prey = null; return goHome(); }   // çok uzağa kaçtı, bırak
+    a.yaw = Math.atan2(q.x - p.x, q.z - p.z); a.walk = d > 1.3 ? 1 : 0;
+    if (d < 1.8 && a.cool <= 0) {
+      a.cool = 1; a.swing = 0.3;
+      const b = a.prey; b.hp -= 2 + lvl; b.hurt = 0.3; b.vy = 4; b.flee = 3; b.yaw = a.yaw; b.bar.userData.set(b.hp, b.maxHp);
+      if (b.hp <= 0) {                                    // eti ve yünü/derisi işçinin çantasına
+        const A = ANIMALS[b.type];
+        workerGive(a, 104, A.meat[0] + Math.floor(Math.random() * (A.meat[1] - A.meat[0] + 1)));
+        if (A.extra) { const n = A.extra[1] + Math.floor(Math.random() * (A.extra[2] - A.extra[1] + 1)); if (n) workerGive(a, A.extra[0], n); }
+        scene.remove(b.g); animals.splice(animals.indexOf(b), 1); a.prey = null;
+      }
+    }
+    return 3.4;                                           // kaçan hayvana yetişsin
+  }
+  const want = c.task === 'odun' ? 4 : 3;
+  const okT = t => { const b = getBlock(t.x, t.y, t.z); return b === want || (want === 3 && (b === 1 || b === 2)); };
+  if (!a.tgt || !okT(a.tgt)) {
+    a.tgt = null; a.workT = 0;
+    if ((a.scanT = (a.scanT || 0) - dt) > 0) return goHome();
+    a.scanT = 2; a.tgt = findWork(a, want); a.tgtT = 0;
+    if (!a.tgt) return goHome();
+  }
+  const t = a.tgt, d = Math.hypot(t.x + 0.5 - p.x, t.z + 0.5 - p.z);
+  a.yaw = Math.atan2(t.x + 0.5 - p.x, t.z + 0.5 - p.z);
+  if (d > 1.7) {
+    a.walk = 1; a.workT = 0;
+    if ((a.tgtT += dt) > 15) { a.bad.add(key(t.x, t.y, t.z)); a.tgt = null; }   // ulaşamıyorsa başkasını seç
+    return speed;
+  }
+  a.walk = 0;
+  if (a.cool <= 0) { a.cool = 0.45; a.swing = 0.3; }
+  if ((a.workT += dt) >= workTime) {
+    const tt = getBlock(t.x, t.y, t.z), drop = ITEMS[tt].drop ? ITEMS[tt].drop() : tt;
+    setBlock(t.x, t.y, t.z, 0);
+    if (drop) workerGive(a, drop);
+    a.tgt = null; a.workT = 0; a.scanT = 0;
+  }
+  return speed;
 }
 for (const id in localGolems) setTimeout(() => setGolemCfg(id, localGolems[id]));
 function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }

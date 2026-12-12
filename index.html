@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="tr">
 <head>
 <meta charset="UTF-8">
@@ -62,6 +62,13 @@
   #chatin{display:none;position:fixed;left:8px;bottom:40px;width:min(420px,70vw);font-size:15px;padding:5px;background:#000a;color:#fff;border:1px solid #888}
   #inv .rec{font-size:14px;padding:6px 10px;cursor:pointer}
   #inv .rec:disabled{opacity:.45;cursor:default}
+  #inv .tabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+  #inv .tabs button{padding:6px 12px;font-size:14px;cursor:pointer;background:#ddd;border:2px solid #777}
+  #inv .tabs button.on{background:#fff;border-color:#333;font-weight:bold}
+  #invSearch{flex:1;min-width:140px;padding:7px 10px;font-size:15px;border:2px solid #777}
+  #inv .book{background:#d8d8d8;border:1px solid #999;margin:4px 0;padding:6px 8px;font-size:14px}
+  #inv .book img{width:20px;height:20px;vertical-align:middle;image-rendering:pixelated}
+  #inv .book>div{margin:3px 0 0 26px}
   #bar div.sel{border-color:#fff}
   #info{position:fixed;top:8px;left:8px;color:#fff;font-size:13px;text-shadow:1px 1px #000}
 </style>
@@ -95,6 +102,6 @@
 <script type="importmap">
 {"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js"}}
 </script>
-<script type="module" src="main.js?v=23"></script>
+<script type="module" src="main.js?v=27"></script>
 </body>
 </html>
