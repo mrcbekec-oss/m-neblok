@@ -1598,6 +1598,20 @@ function canSee(a, b) {
   }
   return true;
 }
+// Nişangah bir işçi/golemin üstündeyken altında ipucu göster (dokununca/tıklayınca menü açılır)
+const hintEl = document.createElement('div'); hintEl.id = 'hint'; document.body.appendChild(hintEl);
+let hintTarget = null, hintT = 0;
+function updateHint(dt) {
+  if ((hintT -= dt) > 0) return; hintT = 0.15;
+  hintTarget = started && !invOpen && !dead ? golemAt() : null;
+  if (!hintTarget) { hintEl.style.display = 'none'; return; }
+  const c = hintTarget.cfg;
+  hintEl.innerHTML = hintTarget.worker
+    ? `👷 <b>İşçi</b> Sv${c.lvl || 1} · ${esc(c.o)}<br><span>${touch ? 'Dokun' : 'Sağ tık / E'} → görev &amp; yükseltme menüsü</span>`
+    : `🛡 <b>Golem</b> · ${esc(c.o)}<br><span>${touch ? 'Dokun' : 'Sağ tık'} → koruyacağı oyuncular</span>`;
+  hintEl.style.display = 'block';
+}
+hintEl.addEventListener('click', () => { if (hintTarget) hintTarget.worker ? openWorker(hintTarget.name) : editGolem(hintTarget.name); });
 function topY(x, z) { let y = HEIGHT - 1; while (y > 0 && !getBlock(x, y, z)) y--; return y + 1; }
 // Saldırılabilecek oyuncular: ben + diğerleri (canı olanlar)
 function botTargets() {
@@ -1775,7 +1789,10 @@ function fadeChat() {
 addEventListener('keydown', e => {
   if (chatOpen) return;
   if (e.code === 'KeyT' && started && isLocked()) { e.preventDefault(); openChat(); return; }
-  if (e.code === 'KeyE' && started) { toggleInv(); return; }
+  if (e.code === 'KeyE' && started) {                // işçiye bakıyorsan E onun menüsünü açar
+    if (!invOpen && hintTarget?.worker) { openWorker(hintTarget.name); return; }
+    toggleInv(); return;
+  }
   if (e.code === 'KeyQ' && isLocked()) { throwItem(); return; }
   keys[e.code] = true;
   if (/^[1-9]$/.test(e.key)) selectSlot(+e.key - 1);
@@ -2031,6 +2048,7 @@ function frame(now) {
   updateOthers(dt);
   updateSky();
   updateTorchLights();
+  updateHint(dt);
   fadeChat();
   net.sendPos();
   info.textContent = `${net.online ? 'Online · ' + (Object.keys(others).length + 1) + ' oyuncu' : 'Çevrimdışı'} · ${isNight ? '🌙 Gece (askerler daha uzaktan görür)' : '☀ Gündüz'} · T: sohbet · E: envanter`;
