@@ -201,9 +201,14 @@ function itemTexture(id) {
 // ================= Sahne =================
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.Fog(0x87ceeb, 40, 110);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, 160);
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+// Performans: telefonda daha kısa görüş mesafesi ve düşük çözünürlük. Haritanın tamamı yine var,
+// sadece uzaktaki chunk'lar çizilmiyor (sise karışıyorlar zaten).
+const LOW = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 || /[?&]mobil/.test(location.search);
+const VIEW = LOW ? 4 : 6;                                  // görüş mesafesi (chunk = 16 blok)
+scene.fog = new THREE.Fog(0x87ceeb, VIEW * 16 * 0.45, VIEW * 16 - 6);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.1, VIEW * 16 + 8);
+const renderer = new THREE.WebGLRenderer({ antialias: !LOW, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, LOW ? 1 : 1.25));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 const hemi = new THREE.HemisphereLight(0xffffff, 0x556655, 0.8); scene.add(hemi);
@@ -389,9 +394,25 @@ function markDirty(x, z) {
 function rebuildSome(limit) {
   if (!dirtyChunks.size) return;
   const pcx = Math.floor(camera.position.x / CH), pcz = Math.floor(camera.position.z / CH);
-  const list = [...dirtyChunks].sort((a, b) =>
+  const near = ci => Math.hypot(Math.floor(ci / NC) - pcx, ci % NC - pcz) <= VIEW + 1;
+  const list = [...dirtyChunks].filter(near).sort((a, b) =>
     Math.hypot(Math.floor(a / NC) - pcx, a % NC - pcz) - Math.hypot(Math.floor(b / NC) - pcx, b % NC - pcz));
   for (const ci of list.slice(0, limit)) { dirtyChunks.delete(ci); buildChunk(ci); }
+}
+// Yarım saniyede bir: görüş mesafesi dışındaki chunk'ları gizle, çok uzaktakilerin belleğini boşalt,
+// uzaktaki hayvan/asker/oyuncu modellerini de çizme
+let cullT = 0;
+function cullFar(dt) {
+  if ((cullT -= dt) > 0) return; cullT = 0.5;
+  const pcx = Math.floor(camera.position.x / CH), pcz = Math.floor(camera.position.z / CH);
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const d = Math.hypot(Math.floor(ci / NC) - pcx, ci % NC - pcz), ms = chunks[ci];
+    if (d > VIEW + 3 && ms.length) { for (const m of ms) { scene.remove(m); m.dispose(); } chunks[ci] = []; dirtyChunks.add(ci); }
+    else for (const m of ms) m.visible = d <= VIEW + 0.8;
+  }
+  const far2 = (VIEW * 16 * 0.75) ** 2, cp = camera.position;
+  for (const a of animals) { const p = a.g.position; a.g.visible = (p.x - cp.x) ** 2 + (p.z - cp.z) ** 2 < far2; }
+  for (const pid in others) { const p = others[pid].position; others[pid].visible = (p.x - cp.x) ** 2 + (p.z - cp.z) ** 2 < far2 * 1.5; }
 }
 function setBlock(x, y, z, t, fromNet = false) {
   if (!inside(x, y, z) || (t && !materials[t])) return;   // bilinmeyen blok (daha yeni sürümden) yok sayılır
@@ -2054,6 +2075,7 @@ function frame(now) {
   updateOthers(dt);
   updateSky();
   updateTorchLights();
+  cullFar(dt);
   updateHint(dt);
   fadeChat();
   net.sendPos();
